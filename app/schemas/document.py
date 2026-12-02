@@ -23,6 +23,8 @@ class Citation(BaseModel):
     relevance_score: float = 0.0
     document_id: Optional[str] = None      # used in multi-doc chat
     document_name: Optional[str] = None    # human-readable filename
+    section: Optional[str] = None          # clause ref, e.g. "4.1(b)", when detected
+    location: Optional[dict] = None        # {"page_width","page_height","boxes":[[x0,y0,x1,y1]]} (PDF points)
 
 
 # ── Upload ────────────────────────────────────────────────────────────────────
@@ -34,6 +36,14 @@ class UploadResponse(BaseModel):
     page_count: int
     status: str
     message: str
+
+
+class DocumentStatusResponse(BaseModel):
+    document_id: str
+    status: str                     # queued | processing | ready | error
+    error_message: Optional[str] = None
+    page_count: int = 0
+    attempts: int = 0
 
 
 # ── Classification ────────────────────────────────────────────────────────────

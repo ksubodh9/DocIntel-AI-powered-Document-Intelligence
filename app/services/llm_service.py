@@ -96,6 +96,11 @@ class LLMConfig:
     model_lists: dict[str, list[str]] = field(default_factory=dict)
     ollama_host: str = "localhost"
     ollama_port: int = 11434
+    ollama_num_ctx: int = 16384
+    ollama_timeout: float = 600.0
+    groq_max_output_tokens: int = 3072
+    groq_reasoning_effort: str = "low"
+    rate_limit_max_wait: float = 0.0
 
     def key_for(self, provider: str) -> str:
         return self.api_keys.get(provider, "")
@@ -142,6 +147,11 @@ class LLMConfig:
             model_lists=model_lists,
             ollama_host=s.ollama_host,
             ollama_port=s.ollama_port,
+            ollama_num_ctx=s.ollama_num_ctx,
+            ollama_timeout=s.ollama_timeout_seconds,
+            groq_max_output_tokens=s.groq_max_output_tokens,
+            groq_reasoning_effort=s.groq_reasoning_effort,
+            rate_limit_max_wait=s.llm_rate_limit_max_wait_seconds,
         )
 
     @classmethod
@@ -173,7 +183,23 @@ class LLMConfig:
             models={provider: default_model} if default_model else {},
             ollama_host=s.ollama_host,
             ollama_port=s.ollama_port,
+            ollama_num_ctx=s.ollama_num_ctx,
+            ollama_timeout=s.ollama_timeout_seconds,
+            groq_max_output_tokens=s.groq_max_output_tokens,
+            groq_reasoning_effort=s.groq_reasoning_effort,
         )
+
+
+def _retry_after_seconds(raw: str) -> int:
+    """Seconds to wait, from 'retry_delay 7', 'retry in 7s' or Groq's 'try again in 7.66s' / '450ms'."""
+    m = re.search(r"retry[_ ](?:in|delay)[^\d]*(\d+\.?\d*)", raw, re.IGNORECASE)
+    if m:
+        return int(float(m.group(1))) + 1
+    m = re.search(r"try again in\s+(?:(\d+)m)?(\d+(?:\.\d+)?)(ms|s)", raw, re.IGNORECASE)
+    if m:
+        secs = float(m.group(2)) / (1000 if m.group(3).lower() == "ms" else 1)
+        return int((int(m.group(1) or 0) * 60) + secs) + 1
+    return 0
 
 
 def _classify_api_error(provider: str, exc: Exception) -> "LLMError":
@@ -181,10 +207,18 @@ def _classify_api_error(provider: str, exc: Exception) -> "LLMError":
     raw = _scrub(exc)
     lower = raw.lower()
 
+    if "413" in raw or "request too large" in lower:
+        # Groq: prompt + max output tokens exceed the per-minute token limit.
+        # Waiting won't help; the request itself must shrink.
+        logger.debug(f"[LLM] Request too large for {provider}: {raw}")
+        return LLMError(
+            f"Request too large for {provider}'s per-minute token limit: {raw}",
+            user_message=BUSY_USER_MESSAGE,
+        )
+
     if any(k in raw for k in ("429", "RESOURCE_EXHAUSTED")) or \
        any(k in lower for k in ("quota", "rate limit", "rate_limit", "too many requests")):
-        m = re.search(r"retry[_ ](?:in|delay)[^\d]*(\d+\.?\d*)", raw, re.IGNORECASE)
-        wait = int(float(m.group(1))) + 1 if m else 0
+        wait = _retry_after_seconds(raw)
         logger.debug(f"[LLM] Rate-limit from {provider}: {raw}")
         return LLMError(
             f"Rate limit reached ({provider}). retry_after={wait}s. {raw}",
@@ -322,7 +356,7 @@ class LLMService:
             if provider == "gemini":
                 result = self._gemini_complete(prompt, system_prompt, temperature, max_tokens, json_mode)
             elif provider == "ollama":
-                result = self._ollama_complete(prompt, system_prompt, temperature, max_tokens)
+                result = self._ollama_complete(prompt, system_prompt, temperature, max_tokens, json_mode)
             elif provider == "groq":
                 result = self._groq_complete(prompt, system_prompt, temperature, max_tokens, json_mode)
             elif provider == "huggingface":
@@ -359,45 +393,74 @@ class LLMService:
         models = self.cfg.models_for("gemini")
         last_err: Optional[LLMError] = None
         for model_name in models:
-            try:
-                logger.info(f"[Gemini] Trying model: {model_name}")
-                model = genai.GenerativeModel(
-                    model_name=model_name,
-                    system_instruction=system_prompt if system_prompt else None,
-                )
-                response = model.generate_content(
-                    prompt,
-                    generation_config=gen_config,
-                )
-                # gemini-2.5 thinking models can exhaust max_output_tokens on
-                # hidden reasoning and return truncated text. Detect that and log
-                # it loudly instead of silently handing a half-formed answer (or a
-                # truncated JSON object) to the caller.
+            waited = 0.0
+            while True:
                 try:
-                    fr = response.candidates[0].finish_reason
-                    if getattr(fr, "name", str(fr)) == "MAX_TOKENS":
-                        logger.warning(
-                            f"[Gemini] {model_name} hit MAX_TOKENS — output was "
-                            f"truncated (thinking budget consumed the cap). "
-                            f"Increase max_output_tokens."
-                        )
-                except (AttributeError, IndexError):
-                    pass
-                return response.text.strip()
-            except Exception as e:
-                err = _classify_api_error("gemini", e)
-                if err.retry_after > 0 or "rate limit" in str(err).lower():
-                    last_err = err
-                    logger.warning(f"[Gemini] {model_name} rate-limited, trying next model...")
-                    continue
-                raise err
+                    logger.info(f"[Gemini] Trying model: {model_name}")
+                    model = genai.GenerativeModel(
+                        model_name=model_name,
+                        system_instruction=system_prompt if system_prompt else None,
+                    )
+                    response = model.generate_content(
+                        prompt,
+                        generation_config=gen_config,
+                    )
+                    # gemini-2.5 thinking models can exhaust max_output_tokens on
+                    # hidden reasoning and return truncated text. Detect that and log
+                    # it loudly instead of silently handing a half-formed answer (or a
+                    # truncated JSON object) to the caller.
+                    try:
+                        fr = response.candidates[0].finish_reason
+                        if getattr(fr, "name", str(fr)) == "MAX_TOKENS":
+                            logger.warning(
+                                f"[Gemini] {model_name} hit MAX_TOKENS — output was "
+                                f"truncated (thinking budget consumed the cap). "
+                                f"Increase max_output_tokens."
+                            )
+                    except (AttributeError, IndexError):
+                        pass
+                    return response.text.strip()
+                except Exception as e:
+                    err = _classify_api_error("gemini", e)
+                    if err.retry_after > 0 or "rate limit" in str(err).lower():
+                        delay = err.retry_after or 10
+                        if waited + delay <= self.cfg.rate_limit_max_wait:
+                            logger.warning(f"[Gemini] {model_name} rate-limited; waiting {delay}s")
+                            time.sleep(delay)
+                            waited += delay
+                            continue
+                        last_err = err
+                        logger.warning(f"[Gemini] {model_name} rate-limited, trying next model...")
+                        break
+                    if str(err).startswith("Model not found"):
+                        # Retired/unavailable model: the next one in GEMINI_MODELS may work.
+                        last_err = err
+                        logger.warning(f"[Gemini] {model_name} not available, trying next model...")
+                        break
+                    raise err
 
         raise last_err or LLMError("All Gemini models exhausted.")
 
-    def _ollama_complete(self, prompt, system_prompt, temperature, max_tokens) -> str:
+    def _ollama_host(self) -> str:
+        host = (self.cfg.ollama_host or "localhost").rstrip("/")
+        if host.startswith(("http://", "https://")):
+            return host if host.count(":") > 1 else f"{host}:{self.cfg.ollama_port}"
+        return f"http://{host}:{self.cfg.ollama_port}"
+
+    def _ollama_complete(self, prompt, system_prompt, temperature, max_tokens, json_mode=False) -> str:
         import ollama
         model = self.cfg.models.get("ollama") or "llama3.2:latest"
-        logger.info(f"[Ollama] Model: {model}")
+        num_ctx = self.cfg.ollama_num_ctx
+        logger.info(f"[Ollama] Model: {model}  num_ctx={num_ctx}  json_mode={json_mode}")
+        # ~3.5 characters per token for English; a prompt near the window gets
+        # its beginning cut off by Ollama without any error.
+        est_tokens = (len(prompt) + len(system_prompt or "")) / 3.5 + max_tokens
+        if est_tokens > num_ctx:
+            logger.warning(
+                f"[Ollama] Prompt (~{int(est_tokens)} tokens with output) may exceed num_ctx={num_ctx}; "
+                "raise OLLAMA_NUM_CTX or the start of the prompt will be dropped."
+            )
+        client = ollama.Client(host=self._ollama_host(), timeout=self.cfg.ollama_timeout)
         messages = []
         if system_prompt:
             messages.append({"role": "system", "content": system_prompt})
@@ -407,10 +470,11 @@ class LLMService:
         current_messages = messages
         for attempt in range(3):
             try:
-                response = ollama.chat(
+                response = client.chat(
                     model=model,
                     messages=current_messages,
-                    options={"temperature": temperature, "num_predict": max_tokens},
+                    options={"temperature": temperature, "num_predict": max_tokens, "num_ctx": num_ctx},
+                    **({"format": "json"} if json_mode else {}),
                 )
                 content = response.message.content
                 if content is None:
@@ -448,6 +512,10 @@ class LLMService:
         # extraction prompts already ask for JSON, but add a system nudge to be
         # safe (and to satisfy that requirement even for terse prompts).
         extra = {}
+        max_tokens = min(max_tokens, self.cfg.groq_max_output_tokens)
+        if self.cfg.groq_reasoning_effort and any(m.startswith("openai/gpt-oss") for m in models):
+            # Not a named argument in groq==0.13; send it in the body.
+            extra["extra_body"] = {"reasoning_effort": self.cfg.groq_reasoning_effort}
         if json_mode:
             extra["response_format"] = {"type": "json_object"}
             messages.insert(0, {"role": "system",
@@ -455,21 +523,42 @@ class LLMService:
 
         last_err: Optional[LLMError] = None
         for model_name in models:
-            try:
-                logger.info(f"[Groq] Trying model: {model_name}  json_mode={json_mode}")
-                response = client.chat.completions.create(
-                    model=model_name, messages=messages,
-                    temperature=temperature, max_tokens=max_tokens,
-                    **extra,
-                )
-                return response.choices[0].message.content.strip()
-            except Exception as e:
-                err = _classify_api_error("groq", e)
-                if err.retry_after > 0 or "rate limit" in str(err).lower():
-                    last_err = err
-                    logger.warning(f"[Groq] {model_name} rate-limited, trying next model...")
-                    continue
-                raise err
+            waited = 0.0
+            while True:
+                try:
+                    logger.info(f"[Groq] Trying model: {model_name}  json_mode={json_mode}  max_tokens={max_tokens}")
+                    call_extra = dict(extra)
+                    if not model_name.startswith("openai/gpt-oss"):
+                        call_extra.pop("extra_body", None)
+                    response = client.chat.completions.create(
+                        model=model_name, messages=messages,
+                        temperature=temperature, max_tokens=max_tokens,
+                        **call_extra,
+                    )
+                    content = response.choices[0].message.content
+                    if not content:
+                        raise LLMError(f"Groq {model_name} returned an empty answer (output cap {max_tokens} reached?).")
+                    return content.strip()
+                except LLMError:
+                    raise
+                except Exception as e:
+                    err = _classify_api_error("groq", e)
+                    if err.retry_after > 0 or "rate limit" in str(err).lower():
+                        delay = err.retry_after or 10
+                        if waited + delay <= self.cfg.rate_limit_max_wait:
+                            logger.warning(f"[Groq] {model_name} rate-limited; waiting {delay}s")
+                            time.sleep(delay)
+                            waited += delay
+                            continue
+                        last_err = err
+                        logger.warning(f"[Groq] {model_name} rate-limited, trying next model...")
+                        break
+                    if str(err).startswith("Model not found"):
+                        # Retired/unavailable model: the next one in GROQ_MODELS may work.
+                        last_err = err
+                        logger.warning(f"[Groq] {model_name} not available, trying next model...")
+                        break
+                    raise err
 
         raise last_err or LLMError("All Groq models exhausted.")
 

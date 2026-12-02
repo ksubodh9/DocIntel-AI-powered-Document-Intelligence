@@ -31,3 +31,5 @@ dist/
 frontend/dist/
 *.log
 npm-debug.log*
+# Raw downloads for the Claim Check test set (awards contain personal data)
+tests/fixtures/claim_cases/_raw/

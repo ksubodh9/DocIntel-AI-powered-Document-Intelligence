@@ -1,0 +1,17 @@
+[INSURER] HEALTH INSURANCE LTD.
+Claims Department
+Date: 20 Nov 2026
+Subject: Repudiation of reimbursement claim no. [CLAIM NO.]
+
+Dear Policyholder,
+
+We have reviewed the reimbursement claim submitted for hospitalisation at City Hospital from 08 Nov 2026 to 12 Nov 2026 for a total amount of Rs. 1,84,000.
+
+The claim is repudiated under Clause 4.2 of the policy as the ailment is related to hypertension, a pre-existing condition that was not disclosed at the time of proposal.
+
+Further, as per Clause 9.7 of the policy, claims for respiratory illness within the first two years of cover are not payable.
+
+Without prejudice to the above, a deduction of Rs. 6,200 towards consumables is applicable as per Annexure II.
+
+Yours faithfully,
+Claims Manager

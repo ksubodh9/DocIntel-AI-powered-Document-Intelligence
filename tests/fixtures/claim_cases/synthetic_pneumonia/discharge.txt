@@ -1,0 +1,7 @@
+CITY HOSPITAL - DISCHARGE SUMMARY
+Patient: [PATIENT]   Age: 63
+Date of admission: 08 Nov 2026   Date of discharge: 12 Nov 2026
+Final diagnosis: Community acquired pneumonia.
+History: Known case of hypertension since 2019, on regular medication, well controlled.
+Course in hospital: Treated with intravenous antibiotics and nebulisation. Fever settled on day 3.
+Condition at discharge: Stable.

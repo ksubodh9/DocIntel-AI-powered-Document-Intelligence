@@ -121,3 +121,16 @@ See `render.yaml` for the backend (Render) and `vercel.json` for the frontend (V
 - `VITE_SUPABASE_URL`
 - `VITE_SUPABASE_ANON_KEY`
 - `VITE_API_BASE`
+
+## Original-file storage (Supabase Storage)
+
+Uploaded originals must survive redeploys, so production stores them in Supabase Storage.
+
+1. Dashboard → **Storage** → **New bucket** → name `documents`, leave **Public** OFF.
+2. Set on the backend (HF Space secrets): `STORAGE_BACKEND=supabase`, `STORAGE_BUCKET=documents`
+   (plus the existing `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`).
+3. Objects are stored as `<user_id>/<doc_id>.<ext>`; `documents.file_path` holds that key.
+   The service-role key bypasses bucket policies, so no RLS policy is needed for the backend;
+   never ship that key to the web or mobile client.
+4. Documents uploaded before this change point at deleted local files: re-upload them,
+   or run `python scripts/reindex.py --dry-run` to list which ones are missing.

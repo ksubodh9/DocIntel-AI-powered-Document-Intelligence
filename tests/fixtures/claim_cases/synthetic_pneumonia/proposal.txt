@@ -1,0 +1,8 @@
+PROPOSAL FORM - FAMILY HEALTH PLAN
+Section C: Medical history of persons to be insured
+Member: [PATIENT]
+Do you suffer from or have you been treated for any of the following?
+Diabetes: No
+Hypertension: Yes. Hypertension, since 2019, on medication.
+Heart disease: No
+Declaration: I declare that the above information is true and complete.

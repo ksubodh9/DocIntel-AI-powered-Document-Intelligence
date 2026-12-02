@@ -560,7 +560,8 @@ def _extract_html(file_path: Path, filename: str) -> DocumentContent:
 
 def _extract_image(file_path: Path, filename: str) -> DocumentContent:
     try:
-        import pytesseract
+        from app.utils.pdf_utils import get_pytesseract
+        pytesseract = get_pytesseract()
         from PIL import Image
     except ImportError:
         raise DocumentExtractionError(
