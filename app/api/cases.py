@@ -86,7 +86,10 @@ def get_case(case_id: str, db: Session = Depends(get_db), user: dict = Depends(g
 
 @router.delete("/cases/{case_id}", status_code=204)
 def delete_case(case_id: str, db: Session = Depends(get_db), user: dict = Depends(get_current_user)):
-    db.delete(_owned_case(db, case_id, user))
+    from app.models.grievance import Grievance
+    case = _owned_case(db, case_id, user)
+    db.query(Grievance).filter(Grievance.case_id == case.id).delete()  # not every database cascades
+    db.delete(case)
     db.commit()
 
 

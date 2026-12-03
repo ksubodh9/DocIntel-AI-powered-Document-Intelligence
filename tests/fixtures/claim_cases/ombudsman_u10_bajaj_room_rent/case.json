@@ -1,0 +1,12 @@
+{
+  "synthetic": false,
+  "derived_from": "Insurance Ombudsman, Chennai, award IO/CHN/A/HI/0026/2021-2022 (complaint ref CHN-H-005-2021-0466), dated 22.04.2021",
+  "policy": "Bajaj Health Guard, Silver Plan. Wording used: current version UIN BAJHLIP26073V082526; the 2020-21 Silver wording was not available.",
+  "ruling": "Complaint not allowed: room-rent limit and proportionate deduction upheld; amount already paid (Rs 58,620) exceeded what was payable",
+  "note": "Version risk: the current wording adds that proportionate deduction does not apply where the hospital does not bill differently by room category, which the 2020 wording did not have. 'needs_info' is accepted for that point.",
+  "documents": {
+    "letter.txt": "decision_letter",
+    "policy.txt": "policy_wording",
+    "discharge.txt": "medical_record"
+  }
+}

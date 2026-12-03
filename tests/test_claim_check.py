@@ -14,7 +14,8 @@ from app.claim_check.evaluation import evaluate_folder, load_case, score_report
 from app.claim_check.rules import add_months, check_room_rent, check_waiting_period, parse_date
 from app.claim_check.schemas import Verdict
 
-CASE = Path(__file__).parent / "fixtures" / "claim_cases" / "synthetic_pneumonia"
+CASES_DIR = Path(__file__).parent / "fixtures" / "claim_cases"
+CASE = CASES_DIR / "synthetic_pneumonia"
 
 ASSERTIONS = {
     "facts": {"policy_start_date": None, "admission_date": "08 Nov 2026", "claimed_amount": 184000},
@@ -68,6 +69,12 @@ class ScriptedLLM:
             return {"verdict": "contradicted", "title": "Hypertension was declared on the proposal form",
                     "explanation": "The proposal form lists hypertension since 2019.",
                     "evidence": [{"id": eid(prompt, "Hypertension: Yes"), "quote": "Hypertension, since 2019, on medication."}]}
+        if "Clause 9.7" in reason:
+            # The prompt must tell the model the number wasn't found, not that the clause is missing.
+            assert "could not be located by its number" in prompt
+            return {"verdict": "not_in_policy", "title": "No clause in your policy says this",
+                    "explanation": "Nothing in the wording excludes respiratory illness in the first two years.",
+                    "evidence": []}
         if "consumables" in reason:
             return {"verdict": "supported", "title": "Consumables are listed as non-payable",
                     "explanation": "Annexure II excludes disposable items.",
@@ -96,8 +103,11 @@ class TestEngineOnSyntheticCase:
         assert by_id["A2"].evidence[0].role == DocumentRole.PROPOSAL_FORM
 
         missing = by_id["A3"]
-        assert missing.verdict == Verdict.NOT_IN_POLICY and missing.decided_by == "rule"
-        assert not any("9.7" in r for r in llm.judged)          # the model was never asked
+        # A clause number we can't find is judged on substance, never ruled missing by code.
+        assert missing.verdict == Verdict.NOT_IN_POLICY and missing.decided_by == "llm"
+        assert missing.clause_found is False
+        assert any("9.7" in r for r in llm.judged)
+        assert clause.clause_found is True
 
         assert by_id["A4"].verdict == Verdict.SUPPORTED
         assert report.counts == {"supported": 1, "contradicted": 2, "not_in_policy": 1, "needs_info": 0}
@@ -205,8 +215,8 @@ class TestRules:
         assert r["daily_cap"] == 10_000 and r["exceeds_cap"] and r["payable_ratio"] == 0.8
 
 
-class TestClauseMissingRule:
-    def test_rule_rechecks_raw_text_before_declaring_clause_missing(self):
+class TestClauseLookup:
+    def test_raw_text_lookup_covers_labelling_gaps(self):
         class Gappy(InMemoryEvidenceSource):
             def find_clause(self, doc_id, ref):   # simulate a labelling gap
                 return []
@@ -308,3 +318,78 @@ class TestHonestScoring:
         wrong_role = {"findings": [{"match": "declared", "verdict": "contradicted", "evidence_role": "medical_record"}]}
         assert score_report("x", self._report([f]), ok).matched == 1
         assert score_report("x", self._report([f]), wrong_role).matched == 0
+
+
+def test_scorer_accepts_listed_verdicts_and_tracks_gate_metric():
+    from app.claim_check.evaluation import score_report
+    from app.claim_check.schemas import ClaimCheckReport, Evidence, Finding
+
+    f = Finding(assertion_id="A1", verdict=Verdict.NEEDS_INFO, decided_by="llm", title="Exclusion 32",
+                explanation="Diagnostic stay; the records show active treatment.",
+                evidence=[Evidence(document_id="p", role=DocumentRole.POLICY_WORDING, page=14, quote="32. Expenses incurred primarily for diagnostics")])
+    report = ClaimCheckReport(findings=[f], counts={}, points_to_raise=[], facts={}, dropped_quotes=0)
+    exp = {"findings": [{"match": "diagnos", "verdict": ["contradicted", "needs_info"], "evidence_role": "policy_wording"}]}
+    s = score_report("x", report, exp)
+    assert s.matched == 1
+    assert s.valid_point_raised is False      # matched, but as needs_info: not a point raised
+
+    f.verdict = Verdict.CONTRADICTED
+    assert score_report("x", report, exp).valid_point_raised is True
+    upheld = {"findings": [{"match": "diagnos", "verdict": "supported"}]}
+    assert score_report("x", report, upheld).valid_point_raised is None   # insurer-wins case: not in the Gate 1 count
+
+
+# ── Clause lookup on real wordings (3 Dec 2026 eval: "Exclusion 32" was ruled missing) ──
+
+def _policy_chunks(case: str) -> list[dict]:
+    documents, roles, _ = load_case(CASES_DIR / case)
+    pid = next(d for d, r in roles.items() if r == DocumentRole.POLICY_WORDING)
+    return InMemoryEvidenceSource(documents).document_chunks(pid)
+
+
+class TestLocateClause:
+    def test_parse_ref(self):
+        from app.claim_check.clauses import parse_ref
+        assert parse_ref("Exclusion 32") == ("exclusion", "32")
+        assert parse_ref("exclusion no. 32") == ("exclusion", "32")
+        assert parse_ref("Excl01") == ("exclusion", "1")
+        assert parse_ref("Condition 4") == ("condition", "4")
+        assert parse_ref("clause 4.1 (b)") == (None, "4.1(b)")
+        assert parse_ref("9.7") == (None, "9.7")
+
+    def test_numbered_item_under_a_heading(self):
+        from app.claim_check.clauses import locate_clause
+        hit = locate_clause(_policy_chunks("ombudsman_w8_sbi_biopsy"), "Exclusion 32")
+        assert hit and "primarily for diagnostics" in hit[0]["text"]
+        ped = locate_clause(_policy_chunks("ombudsman_w5_sbi_ped"), "Exclusion 1")
+        assert "Pre existing diseases exclusion" in ped[0]["text"]
+        cond = locate_clause(_policy_chunks("ombudsman_w5_sbi_ped"), "Condition 4")
+        assert any("Mis-description" in c["text"] for c in cond)
+
+    def test_irdai_exclusion_codes(self):
+        from app.claim_check.clauses import locate_clause
+        hit = locate_clause(_policy_chunks("ombudsman_u10_bajaj_room_rent"), "Exclusion 4")
+        assert "(Excl04)" in hit[0]["text"]
+
+    def test_ambiguous_or_absent_numbers_are_not_found(self):
+        from app.claim_check.clauses import locate_clause
+        chunks = _policy_chunks("ombudsman_u10_bajaj_room_rent")
+        assert locate_clause(chunks, "1") == []          # starts a line in every numbered list
+        assert locate_clause(chunks, "1(i)") == []       # renumbered since the letter was written
+
+
+class TestProceduralEvidence:
+    def test_paperwork_reasons_see_the_claim_procedure_clause(self):
+        documents, roles, _ = load_case(CASES_DIR / "ombudsman_u10_bajaj_room_rent")
+        seen = []
+
+        class Recorder:
+            def complete_json(self, prompt, system_prompt=None, **_):
+                if "<decision_letter>" in prompt:
+                    return {"assertions": [{"kind": "procedure", "summary": "Rs 31,700 disallowed: no item-wise break-up",
+                                            "letter_quote": None, "clause_ref": None}]}
+                seen.append(prompt)
+                return {"verdict": "needs_info", "title": "t", "explanation": "e", "evidence": []}
+
+        ClaimCheckEngine(Recorder(), InMemoryEvidenceSource(documents)).run(roles)
+        assert seen and "Final Hospital Bill with breakup" in seen[0]

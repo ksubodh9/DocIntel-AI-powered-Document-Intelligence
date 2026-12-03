@@ -1,0 +1,8 @@
+POLICY SCHEDULE (SAMPLE FOR TESTS - NOT A REAL POLICY)
+Bajaj Allianz General Insurance Company Limited
+Product Name: Health Guard - Silver Plan
+Policy Number: OG-27-1501-8403-00000123
+Period of Insurance: From 14/03/2026 To 13/03/2027
+Date of first inception: 14/03/2024
+Sum Insured: Rs. 5,00,000
+Insured Persons: Ramesh Kumar (Self), Sunita Devi (Spouse)

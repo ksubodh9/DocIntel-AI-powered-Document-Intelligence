@@ -1,0 +1,13 @@
+{
+  "findings": [
+    {
+      "match": "diagnos|evaluation|investigation|32",
+      "verdict": [
+        "contradicted",
+        "needs_info"
+      ],
+      "evidence_role": "policy_wording",
+      "why": "Exclusion 32 excludes diagnostics 'not consistent with or incidental to diagnosis and treatment of the positive existence' of a disease; here a known kidney disease was being treated, on a specialist's advice, with active treatment during the stay. The Ombudsman set the repudiation aside."
+    }
+  ]
+}

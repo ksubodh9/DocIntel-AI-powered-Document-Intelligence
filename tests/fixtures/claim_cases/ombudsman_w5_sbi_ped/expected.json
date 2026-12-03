@@ -1,0 +1,21 @@
+{
+  "findings": [
+    {
+      "match": "pre-?existing|2017|history",
+      "verdict": [
+        "contradicted",
+        "needs_info"
+      ],
+      "evidence_role": "medical_record",
+      "why": "The records show the diagnosis was first made on 15/02/2020; the only 2017 episode is acute gastroenteritis. The Ombudsman found no record of any pre-existing illness."
+    },
+    {
+      "match": "disclos|mis-?descri|proposal",
+      "verdict": [
+        "contradicted",
+        "needs_info"
+      ],
+      "why": "Non-disclosure depends on the colitis being pre-existing, which the records don't show. The Ombudsman rejected it."
+    }
+  ]
+}

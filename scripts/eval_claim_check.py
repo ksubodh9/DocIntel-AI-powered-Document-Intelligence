@@ -101,6 +101,10 @@ def main() -> int:
     print(f"finding recall      {matched}/{expected} = {recall:.0%}")
     print(f"verdict accuracy    {sum(s.verdict_right for s in scores)}/{spotted or 1} of spotted findings")
     print(f"quote drop rate     {dropped}/{kept + dropped or 1}")
+    gate = [s for s in scores if s.valid_point_raised is not None]
+    if gate:
+        hit = sum(s.valid_point_raised for s in gate)
+        print(f"valid point raised  {hit}/{len(gate)} = {hit / len(gate):.0%} of cases the claimant was right on  (Gate 1 bar: 30%)")
     if args.min_recall is not None and recall < args.min_recall:
         print(f"FAIL: recall below {args.min_recall:.0%}")
         return 1

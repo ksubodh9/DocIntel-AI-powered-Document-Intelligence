@@ -1,0 +1,13 @@
+{
+  "synthetic": false,
+  "derived_from": "Insurance Ombudsman, Chandigarh, complaint ref CHD-H-040-2021-0597, award dated 06-04-2021 (Health individual, April 2021)",
+  "policy": "SBI General Arogya Plus Policy, UIN SBIHLIP14006V011314 (wording in force for the 2019-20 policy)",
+  "ruling": "Complaint allowed: repudiation 'totally unjustified and arbitrary'; insurer produced no records of any pre-existing illness",
+  "note": "Letter, discharge summary and proposal are rebuilt from facts stated in the award. The insurer's 2017 OPD slip is not in the case file, as it was not shown to support any pre-existing illness.",
+  "documents": {
+    "letter.txt": "decision_letter",
+    "policy.txt": "policy_wording",
+    "discharge.txt": "medical_record",
+    "proposal.txt": "proposal_form"
+  }
+}

@@ -18,6 +18,7 @@ require a verified quote from a document with that role.
 from __future__ import annotations
 
 import json
+from typing import Optional
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -37,6 +38,9 @@ class CaseScore:
     quotes_kept: int
     quotes_dropped: int
     misses: list[str] = field(default_factory=list)
+    # Gate 1: for cases where the claimant was right on some point, did the
+    # engine raise at least one of those points? None when the case has none.
+    valid_point_raised: Optional[bool] = None
 
     @property
     def recall(self) -> float:
@@ -54,6 +58,9 @@ def load_case(folder: Path) -> tuple[dict[str, list[str]], dict[str, DocumentRol
     return documents, roles, expected
 
 
+RAISE_VERDICTS = {"contradicted", "not_in_policy"}
+
+
 def _haystack(f) -> str:
     quotes = [e.quote for e in f.evidence]
     return " ".join(filter(None, [f.title, f.explanation, *quotes, json.dumps(f.computed or {})]))
@@ -67,21 +74,30 @@ def score_report(name: str, report: ClaimCheckReport, expected: dict) -> CaseSco
     items = expected.get("findings", [])
     matched = text_matched = verdict_right = 0
     misses = []
+    raise_items = raised = 0
     for item in items:
         pattern = re.compile(item["match"], re.IGNORECASE)
         role = item.get("evidence_role")
+        # "verdict" may list several acceptable answers when the documents
+        # alone can't settle it (e.g. ["contradicted", "needs_info"]).
+        accepted = item["verdict"] if isinstance(item["verdict"], list) else [item["verdict"]]
+        is_raise = any(v in RAISE_VERDICTS for v in accepted)
+        raise_items += is_raise
         hits = [f for f in report.findings if pattern.search(_haystack(f))]
         if hits:
             text_matched += 1
-            if any(f.verdict.value == item["verdict"] and _has_evidence(f, role) for f in hits):
+            ok = [f for f in hits if f.verdict.value in accepted and _has_evidence(f, role)]
+            if ok:
                 verdict_right += 1
                 matched += 1
+                raised += is_raise and any(f.verdict.value in RAISE_VERDICTS for f in ok)
                 continue
         need = f" with a {role} quote" if role else ""
-        misses.append(f"{item['match']} -> expected {item['verdict']}{need}, got "
+        misses.append(f"{item['match']} -> expected {' or '.join(accepted)}{need}, got "
                       f"{[f.verdict.value for f in hits] or 'no matching finding'}")
     kept = sum(len(f.evidence) for f in report.findings)
-    return CaseScore(name, len(items), matched, verdict_right, text_matched, kept, report.dropped_quotes, misses)
+    return CaseScore(name, len(items), matched, verdict_right, text_matched, kept, report.dropped_quotes, misses,
+                     valid_point_raised=(raised > 0) if raise_items else None)
 
 
 def evaluate_folder(folder: Path, llm) -> tuple[CaseScore, ClaimCheckReport]:

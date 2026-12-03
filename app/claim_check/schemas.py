@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 
 class DocumentRole(str, Enum):
     POLICY_WORDING = "policy_wording"
+    POLICY_SCHEDULE = "policy_schedule"   # sum insured, dates, insured persons
     DECISION_LETTER = "decision_letter"   # rejection / short-settlement letter
     MEDICAL_RECORD = "medical_record"     # discharge summary, reports
     PROPOSAL_FORM = "proposal_form"       # what was declared when buying
@@ -54,6 +55,7 @@ class Finding(BaseModel):
     evidence: list[Evidence] = Field(default_factory=list)
     computed: Optional[dict] = None     # results of deterministic checks (dates, caps)
     decided_by: str = "llm"             # llm | rule
+    clause_found: Optional[bool] = None  # was the clause the letter cites located by its number?
 
 
 class ClaimCheckReport(BaseModel):

@@ -38,6 +38,8 @@ from app.api.routes import router
 from app.api.admin import router as admin_router
 from app.api.cases import router as cases_router
 from app.api.pages import router as pages_router
+from app.api.policies import router as policies_router
+from app.api.grievances import router as grievances_router
 
 settings = get_settings()
 logging.basicConfig(
@@ -318,6 +320,8 @@ app.include_router(router, prefix="/api/v1", tags=["PDF Agent"])
 app.include_router(admin_router, prefix="/api/v1", tags=["Admin"])
 app.include_router(cases_router, prefix="/api/v1", tags=["Cases"])
 app.include_router(pages_router, prefix="/api/v1", tags=["Pages"])
+app.include_router(policies_router, prefix="/api/v1", tags=["Policies"])
+app.include_router(grievances_router, prefix="/api/v1", tags=["Grievances"])
 
 
 @app.get("/")

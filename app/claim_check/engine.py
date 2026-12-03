@@ -26,6 +26,7 @@ from app.claim_check.schemas import (
     Assertion, ClaimCheckReport, DocumentRole, Evidence, Finding, Verdict,
 )
 from app.prompts.templates import CLAIM_ASSERTIONS_PROMPT, CLAIM_JUDGE_PROMPT, CLAIM_SYSTEM_PROMPT
+from app.claim_check.clauses import locate_clause
 from app.rag.chunker import normalize_ref
 from app.rag.quotes import locate_quote, normalize, verify_quote
 
@@ -62,6 +63,17 @@ def _as_number(v) -> Optional[float]:
     except (TypeError, ValueError):
         return None
 
+
+_PROCEDURAL = re.compile(r"\b(?:submit(?:ted)?|documents?|break.?up|itemi[sz]ed|item.?wise|query|queries|"
+                         r"intimat\w*|claim form|original bills?|within \d+ days)\b", re.I)
+PROCEDURE_QUERY = "claim procedure documents to be submitted original bills hospital bill with break-up time limit"
+
+CLAUSE_NOT_LOCATED_NOTE = """
+
+Note: clause {ref} could not be located by its number in the policy wording. Policies are often
+renumbered between versions, so do not treat the number alone as missing. Judge the insurer's
+reason on its substance against the evidence above. Use "not_in_policy" only if no clause in the
+evidence supports the reason."""
 
 CLAUSE_EXISTS_NOTE = """
 
@@ -132,7 +144,9 @@ class ClaimCheckEngine:
         """Keep a date only if it is written in the documents as given."""
         facts = {}
         norm_corpus = normalize(corpus)
-        for key in ("policy_start_date", "admission_date"):
+        # Dates and the names/numbers a grievance letter needs: kept only if written in the documents.
+        for key in ("policy_start_date", "admission_date", "letter_date", "insurer_name", "policy_number",
+                    "claim_number", "patient_name"):
             value = raw.get(key)
             if value and normalize(str(value)) in norm_corpus:
                 facts[key] = str(value)
@@ -168,32 +182,27 @@ class ClaimCheckEngine:
             ))
         return out
 
-    def _ref_written_in(self, ref: str, policies: list[str]) -> bool:
-        """Second check before declaring a clause missing: does any line of the
-        policy text start with this number? Guards against chunk labelling gaps."""
-        pattern = re.compile(r"(?im)^[ \t]*(?:clause[ \t]+)?" + re.escape(ref) + r"(?=[\s.):(\-])")
-        return any(pattern.search(c["text"]) for pid in policies for c in self.source.document_chunks(pid))
-
     def _check(self, a: Assertion, facts: dict, roles: dict, policies: list[str], letter_id: str) -> Finding:
-        # 1. A cited clause must exist. Decided in code, not by the model.
+        # 1. Find the cited clause in the policy text. Not finding it is NOT treated
+        #    as proof it is missing (wordings are renumbered between versions and
+        #    letters quote old numbers): the reason is then judged on substance.
         clause_chunks: list[dict] = []
         if a.clause_ref:
             for pid in policies:
                 clause_chunks.extend(self.source.find_clause(pid, a.clause_ref))
-            if not clause_chunks and not self._ref_written_in(a.clause_ref, policies):
-                return Finding(
-                    assertion_id=a.id, verdict=Verdict.NOT_IN_POLICY, decided_by="rule",
-                    title=f"Clause {a.clause_ref} is not in your policy wording",
-                    explanation=(f"The letter relies on clause {a.clause_ref}, but no clause with that "
-                                 "number appears in the policy wording you provided."),
-                    letter_quote=a.letter_quote,
-                )
+                if not clause_chunks:
+                    clause_chunks.extend(locate_clause(self.source.document_chunks(pid), a.clause_ref))
 
         # 2. Evidence: the cited clause first, then the best related chunks per document.
         quotas = {d: self.quotas.get(r, 0) for d, r in roles.items() if d != letter_id}
         query = " ".join(x for x in (a.summary, a.letter_quote) if x)
+        found = self.source.search(query, quotas)
+        if _PROCEDURAL.search(query):
+            # Reasons about paperwork are judged against the claim-procedure clauses,
+            # which rarely share words with the letter ("break-up" vs "documents to submit").
+            found += self.source.search(PROCEDURE_QUERY, {d: 2 for d in policies})
         seen, evidence = set(), []
-        for c in clause_chunks[:MAX_CLAUSE_CHUNKS] + self.source.search(query, quotas):
+        for c in clause_chunks[:MAX_CLAUSE_CHUNKS] + found:
             if c["chunk_id"] not in seen:
                 seen.add(c["chunk_id"])
                 evidence.append(c)
@@ -213,6 +222,8 @@ class ClaimCheckEngine:
             summary=_esc(a.summary), letter_quote=_esc(a.letter_quote or "(not verified)"),
             clause_ref=_esc(a.clause_ref or "none"), evidence=_esc(evidence_text),
         )
+        if a.clause_ref and not clause_chunks:
+            judge_prompt += CLAUSE_NOT_LOCATED_NOTE.format(ref=_esc(a.clause_ref))
         result = self.llm.complete_json(judge_prompt, system_prompt=CLAIM_SYSTEM_PROMPT)
         clause_found = bool(clause_chunks)
         if clause_found and _verdict_of(result) == Verdict.NOT_IN_POLICY:
@@ -247,6 +258,10 @@ class ClaimCheckEngine:
             explanation = ("The clause the letter cites is in your policy wording, but the check could not "
                            "tell whether it applies to this claim. Read it with the quote below.")
 
+        if a.clause_ref and not clause_found:
+            explanation = (explanation + f" The letter cites clause {a.clause_ref}, which we couldn't find by "
+                           "that number in your policy wording.").strip()
+
         if verdict in (Verdict.SUPPORTED, Verdict.CONTRADICTED) and not verified:
             verdict, explanation = Verdict.NEEDS_INFO, (explanation + " " + UNVERIFIED_NOTE).strip()
 
@@ -268,4 +283,5 @@ class ClaimCheckEngine:
         return Finding(
             assertion_id=a.id, verdict=verdict, title=title, explanation=explanation,
             letter_quote=a.letter_quote, evidence=verified, computed=computed, decided_by=decided_by,
+            clause_found=(clause_found if a.clause_ref else None),
         )

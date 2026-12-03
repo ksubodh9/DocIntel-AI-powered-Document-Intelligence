@@ -1,0 +1,27 @@
+{
+  "findings": [
+    {
+      "match": "room|1%|2,?000|5,?000",
+      "verdict": "supported",
+      "evidence_role": "policy_wording",
+      "why": "Silver Plan room rent is limited to 1% of the sum insured per day, excluding cumulative bonus: Rs 2,000 against Rs 5,000 charged. The Ombudsman upheld it."
+    },
+    {
+      "match": "proportion",
+      "verdict": [
+        "supported",
+        "needs_info"
+      ],
+      "evidence_role": "policy_wording",
+      "why": "The policy pays other hospital expenses in proportion when the room exceeds the limit. Upheld by the Ombudsman; the current wording adds a differential-billing exception, so needs_info is acceptable."
+    },
+    {
+      "match": "break.?up|item|31,?700",
+      "verdict": [
+        "supported",
+        "needs_info"
+      ],
+      "why": "The claim documents list requires the final bill with break-up; the Ombudsman accepted the deduction for want of a break-up."
+    }
+  ]
+}

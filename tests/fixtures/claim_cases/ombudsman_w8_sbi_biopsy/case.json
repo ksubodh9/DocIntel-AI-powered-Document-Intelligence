@@ -1,0 +1,12 @@
+{
+  "synthetic": false,
+  "derived_from": "Insurance Ombudsman, Guwahati, complaint ref GUW-H-040-2122-0009 (Health individual, April 2021)",
+  "policy": "SBI General Arogya Plus Policy, UIN SBIHLIP14006V011314 (policy period 04.09.2020 to 03.09.2021)",
+  "ruling": "Complaint allowed: serious kidney patient under nephrology OPD since 15/11/2019, hospitalised on a nephrologist's advice with active treatment; insurer directed to pay Rs 37,812",
+  "note": "Letter and discharge summary rebuilt from facts stated in the award.",
+  "documents": {
+    "letter.txt": "decision_letter",
+    "policy.txt": "policy_wording",
+    "discharge.txt": "medical_record"
+  }
+}
