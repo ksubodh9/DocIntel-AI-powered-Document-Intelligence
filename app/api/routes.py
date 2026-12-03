@@ -25,7 +25,7 @@ Endpoints:
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, BackgroundTasks, Request
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Request, Response
 from fastapi import status as http_status
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
@@ -40,6 +40,7 @@ from app.models.usage import UsageEvent
 from app.models.feedback import Feedback
 from app.schemas.feedback import FeedbackCreate, FeedbackResponse
 from app.schemas.document import (
+    DocumentStatusResponse,
     UploadResponse,
     ClassifyResponse,
     SummaryResponse,
@@ -210,14 +211,15 @@ def _require_ready(doc):
 @router.post("/upload", response_model=UploadResponse, status_code=201)
 async def upload_document(
     request: Request,
-    background_tasks: BackgroundTasks,
+    response: Response,
     file: UploadFile = File(...),
     svc: DocumentService = Depends(get_document_service),
     user: dict = Depends(get_current_user),
 ):
     """
     Upload a document (PDF, Word, PowerPoint, Excel, CSV, TXT, Markdown, HTML, or image).
-    The file is validated, text is extracted, and chunks are indexed in ChromaDB.
+    The file is validated and stored, then queued: 202 + status "queued".
+    A file that fails validation returns 201 + status "error" with the reason.
     """
     from app.utils.doc_utils import SUPPORTED_EXTENSIONS
     from pathlib import Path as _Path
@@ -257,21 +259,22 @@ async def upload_document(
                 detail=f"File too large. Maximum size is {settings.max_file_size_mb} MB.",
             )
 
-    # save_upload does blocking work (disk write, extraction, embedding) -
-    # run it in a worker thread so the event loop (and /health) stays responsive.
+    # Validation + storage only (fast, blocking I/O -> threadpool). Extraction
+    # and embedding happen in the background worker; poll /document/{id}/status.
     user_id = user.get("user_id")
-    doc = await run_in_threadpool(svc.save_upload, file_bytes, filename, user_id)
+    doc = await run_in_threadpool(svc.accept_upload, file_bytes, filename, user_id)
 
     _track(svc.db, user, "upload", doc.id)
+    response.status_code = 202 if doc.status == "queued" else 201
     return UploadResponse(
         document_id=doc.id,
         filename=doc.original_filename,
         file_size=doc.file_size,
-        page_count=doc.page_count,
+        page_count=doc.page_count or 0,
         status=doc.status,
         message=(
-            "Document uploaded and indexed successfully."
-            if doc.status == "ready"
+            "Document received. Processing has started."
+            if doc.status == "queued"
             else doc.error_message or "Processing failed."
         ),
     )
@@ -387,6 +390,23 @@ def get_document(
 
 
 # ── Chat History ──────────────────────────────────────────────────────────────
+
+@router.get("/document/{doc_id}/status", response_model=DocumentStatusResponse)
+def get_document_status(
+    doc_id: str,
+    svc: DocumentService = Depends(get_document_service),
+    user: dict = Depends(get_current_user),
+):
+    """Lightweight processing status, for clients polling after an upload."""
+    doc = _get_doc_or_404(doc_id, svc, user)
+    return DocumentStatusResponse(
+        document_id=doc.id,
+        status=doc.status,
+        error_message=doc.error_message if doc.status == "error" else None,
+        page_count=doc.page_count or 0,
+        attempts=doc.processing_attempts or 0,
+    )
+
 
 @router.get("/document/{doc_id}/history", response_model=ChatHistoryResponse)
 def get_chat_history(
@@ -543,13 +563,13 @@ def delete_document(
     user: dict = Depends(get_current_user),
 ):
     doc = _get_doc_or_404(doc_id, svc, user)
-    from pathlib import Path
 
-    # Delete file
+    # Delete the original file. A storage failure must not block deleting the
+    # record, but it is logged so an orphaned object can be cleaned up.
     try:
-        Path(doc.file_path).unlink(missing_ok=True)
-    except Exception:
-        pass
+        svc.storage.delete(doc.file_path)
+    except Exception as e:
+        logger.warning(f"[Delete] Could not delete stored file {doc.file_path}: {e}")
 
     # Delete vector store collection
     delete_collection(doc_id)

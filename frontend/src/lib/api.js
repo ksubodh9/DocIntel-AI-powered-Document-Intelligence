@@ -78,6 +78,30 @@ export async function uploadDocument(file, onProgress) {
   return data;
 }
 
+export async function getDocumentStatus(docId) {
+  const { data } = await client.get(`/document/${docId}/status`);
+  return data;
+}
+
+/**
+ * Poll until a queued upload is ready or has failed.
+ * Resolves with the final status payload; rejects after `timeoutMs`.
+ */
+export async function waitForProcessing(docId, { intervalMs = 2000, timeoutMs = 600_000, onTick } = {}) {
+  const started = Date.now();
+  for (;;) {
+    const status = await getDocumentStatus(docId);
+    if (status.status === "ready" || status.status === "error") return status;
+    if (Date.now() - started > timeoutMs) {
+      const err = new Error("Processing is taking longer than expected.");
+      err.userMessage = "Processing is taking longer than expected. It will keep going; check back shortly.";
+      throw err;
+    }
+    onTick?.(Date.now() - started);
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
+}
+
 export async function listDocuments() {
   const { data } = await client.get("/documents");
   return data;

@@ -1,0 +1,10 @@
+{
+  "synthetic": true,
+  "note": "Invented example for development, mirroring the mobile screens. Not a real claim.",
+  "documents": {
+    "letter.txt": "decision_letter",
+    "policy.txt": "policy_wording",
+    "discharge.txt": "medical_record",
+    "proposal.txt": "proposal_form"
+  }
+}

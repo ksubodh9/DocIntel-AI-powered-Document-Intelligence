@@ -32,9 +32,13 @@ class Document(Base):
     document_type = Column(String(100), nullable=True)
     classification_confidence = Column(Float, nullable=True)
 
-    # Processing state: uploaded | processing | ready | error
-    status = Column(String(50), default="uploaded")
+    # Processing state: queued -> processing -> ready | error.
+    # The documents table doubles as the job queue (see processing_worker.py).
+    status = Column(String(50), default="queued", index=True)
     error_message = Column(Text, nullable=True)
+    processing_attempts = Column(Integer, default=0)
+    claimed_at = Column(DateTime, nullable=True)     # naive UTC; set while processing
+    processed_at = Column(DateTime, nullable=True)   # naive UTC; reached ready/error
 
     # AI-generated content
     short_summary = Column(Text, nullable=True)

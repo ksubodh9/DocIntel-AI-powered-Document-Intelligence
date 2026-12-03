@@ -1,0 +1,8 @@
+{
+  "findings": [
+    {"match": "maternity|pregnan", "verdict": "contradicted", "evidence_role": "policy_wording", "why": "Clause 4.2 is the maternity exclusion, unrelated to pneumonia"},
+    {"match": "disclos|declared|proposal", "verdict": "contradicted", "evidence_role": "proposal_form", "why": "The proposal form declares hypertension since 2019"},
+    {"match": "9\\.7", "verdict": "not_in_policy", "why": "The policy wording has no clause 9.7"},
+    {"match": "consumable|annexure|6,?200", "verdict": "supported", "evidence_role": "policy_wording", "why": "Annexure II lists consumables as non-payable"}
+  ]
+}

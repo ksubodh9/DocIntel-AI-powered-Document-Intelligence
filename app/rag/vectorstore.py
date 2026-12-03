@@ -45,6 +45,7 @@ pgvector; run Postgres locally (e.g. the pgvector docker image) for parity, or
 point DATABASE_URL at your Supabase instance.
 """
 
+import json
 import logging
 from functools import lru_cache
 from typing import Optional
@@ -110,6 +111,9 @@ def _ensure_schema() -> None:
                 created_at      TIMESTAMPTZ  NOT NULL DEFAULT now()
             )
         """))
+        # Clause ref + page layout (added later; nullable, so older rows stay valid).
+        conn.execute(text(f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS section_ref VARCHAR(64)"))
+        conn.execute(text(f"ALTER TABLE {_TABLE} ADD COLUMN IF NOT EXISTS location JSONB"))
         # btree on doc_id: every query filters by it, and per-doc chunk counts
         # are small so an exact scan within a document is fast.
         conn.execute(text(
@@ -208,16 +212,19 @@ def index_chunks(doc_id: str, chunks: list[TextChunk]) -> str:
             "text": chunk.text,
             "embedding": _vec_literal(emb),
             "embedding_model": settings.embedding_model,
+            "section_ref": getattr(chunk, "section_ref", None),
+            "location": json.dumps(chunk.location) if getattr(chunk, "location", None) else None,
         }
         for chunk, emb in zip(chunks, all_embeddings)
     ]
 
     stmt = text(f"""
         INSERT INTO {_TABLE}
-            (chunk_id, doc_id, chunk_index, page_number, word_count, text, embedding, embedding_model)
+            (chunk_id, doc_id, chunk_index, page_number, word_count, text, embedding,
+             embedding_model, section_ref, location)
         VALUES
             (:chunk_id, :doc_id, :chunk_index, :page_number, :word_count, :text,
-             CAST(:embedding AS vector), :embedding_model)
+             CAST(:embedding AS vector), :embedding_model, :section_ref, CAST(:location AS jsonb))
         ON CONFLICT (chunk_id) DO UPDATE SET
             doc_id          = EXCLUDED.doc_id,
             chunk_index     = EXCLUDED.chunk_index,
@@ -225,7 +232,9 @@ def index_chunks(doc_id: str, chunks: list[TextChunk]) -> str:
             word_count      = EXCLUDED.word_count,
             text            = EXCLUDED.text,
             embedding       = EXCLUDED.embedding,
-            embedding_model = EXCLUDED.embedding_model
+            embedding_model = EXCLUDED.embedding_model,
+            section_ref     = EXCLUDED.section_ref,
+            location        = EXCLUDED.location
     """)
 
     logger.info("[VectorStore] Writing embeddings to pgvector...")
@@ -236,6 +245,12 @@ def index_chunks(doc_id: str, chunks: list[TextChunk]) -> str:
 
 
 # ── Retrieval ─────────────────────────────────────────────────────────────────
+
+def _fetch(sql, params: dict) -> list:
+    """Run a read query and return row mappings. The one DB touchpoint for retrieval."""
+    with engine.connect() as conn:
+        return conn.execute(sql, params).mappings().all()
+
 
 def _count_and_models(doc_id: str) -> tuple[int, set]:
     """Return (row_count, {embedding_model,...}) for a document."""
@@ -283,15 +298,14 @@ def retrieve_chunks(
 
     query_vec = _vec_literal(embedding_model.embed_query(query))
     sql = text(f"""
-        SELECT chunk_id, page_number, text,
+        SELECT chunk_id, page_number, text, section_ref, location,
                (embedding <=> CAST(:q AS vector)) AS distance
         FROM {_TABLE}
         WHERE doc_id = :d
         ORDER BY distance ASC
         LIMIT :k
     """)
-    with engine.connect() as conn:
-        result = conn.execute(sql, {"q": query_vec, "d": doc_id, "k": int(n_fetch)}).mappings().all()
+    result = _fetch(sql, {"q": query_vec, "d": doc_id, "k": int(n_fetch)})
 
     chunks = []
     for r in result:
@@ -301,6 +315,8 @@ def retrieve_chunks(
                 "text": r["text"],
                 "page_number": r["page_number"] or 1,
                 "chunk_id": r["chunk_id"] or "",
+                "section_ref": r["section_ref"],
+                "location": r["location"],
                 "distance": round(distance, 4),
                 "relevance_score": round(1 - distance, 4),  # cosine similarity
             }
@@ -316,62 +332,144 @@ def retrieve_chunks(
     return chunks
 
 
+def default_per_doc(n_docs: int) -> int:
+    """Chunks each document may contribute, keeping the total LLM context bounded."""
+    per = settings.multi_doc_chunks_per_doc
+    cap = settings.multi_doc_max_chunks
+    return max(1, min(per, cap // max(n_docs, 1)))
+
+
 def retrieve_chunks_multi(
     doc_ids: list[str],
     query: str,
     top_k: int | None = None,
+    per_doc: int | None = None,
+    quotas: dict[str, int] | None = None,
 ) -> list[dict]:
     """
-    Retrieve chunks across multiple documents in a single query, merge and
-    re-rank by relevance. Each result includes doc_id so the caller knows which
-    document it came from.
+    Retrieve across several documents, giving EACH document its own share.
+
+    A single global top-k lets one long document crowd out a short one (a
+    40-page policy drowns a 1-page rejection letter), which breaks any
+    cross-document comparison. Instead each document gets its best `per_doc`
+    chunks (default `default_per_doc`), or an explicit `quotas` mapping such as
+    {policy_id: 6, letter_id: 2}. Results are merged in relevance order and each
+    carries `doc_id`.
+
+    `top_k` is accepted for backward compatibility and ignored: the total is the
+    sum of the quotas.
     """
-    top_k = top_k or settings.top_k_retrieval
+    doc_ids = list(dict.fromkeys(doc_ids or []))   # de-duplicate, keep order
+    if quotas is None:
+        n = per_doc or default_per_doc(len(doc_ids))
+        quotas = {d: n for d in doc_ids}
+    else:
+        quotas = {d: int(quotas.get(d, 0)) for d in doc_ids}
+    doc_ids = [d for d in doc_ids if quotas[d] > 0]
     if not doc_ids:
         return []
 
     _ensure_schema()
     embedding_model = get_embedding_model()
 
-    n_fetch = settings.rerank_candidates if settings.rerank_enabled else top_k
-    # Over-fetch across the whole set so rerank/cosine can pick the global best.
-    limit = int(n_fetch) * max(len(doc_ids), 1)
+    # Rows fetched per document: the largest quota, or the rerank pool.
+    fetch_n = max(quotas.values())
+    if settings.rerank_enabled:
+        fetch_n = max(fetch_n, settings.rerank_candidates)
 
     query_vec = _vec_literal(embedding_model.embed_query(query))
     sql = text(f"""
-        SELECT chunk_id, doc_id, page_number, text,
-               (embedding <=> CAST(:q AS vector)) AS distance
-        FROM {_TABLE}
-        WHERE doc_id IN :ids
-        ORDER BY distance ASC
-        LIMIT :k
+        WITH ranked AS (
+            SELECT chunk_id, doc_id, page_number, text, section_ref, location,
+                   (embedding <=> CAST(:q AS vector)) AS distance,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY doc_id ORDER BY embedding <=> CAST(:q AS vector)
+                   ) AS rn
+            FROM {_TABLE}
+            WHERE doc_id IN :ids
+        )
+        SELECT chunk_id, doc_id, page_number, text, section_ref, location, distance
+        FROM ranked
+        WHERE rn <= :n
+        ORDER BY doc_id, distance ASC
     """).bindparams(bindparam("ids", expanding=True))
 
     try:
-        with engine.connect() as conn:
-            result = conn.execute(
-                sql, {"q": query_vec, "ids": list(doc_ids), "k": limit}
-            ).mappings().all()
+        rows = _fetch(sql, {"q": query_vec, "ids": doc_ids, "n": int(fetch_n)})
     except Exception as e:
         logger.warning(f"[VectorStore] Multi-doc retrieval failed: {e}")
         return []
 
-    all_chunks = [
-        {
+    by_doc: dict[str, list[dict]] = {d: [] for d in doc_ids}
+    for r in rows:
+        distance = float(r["distance"])
+        by_doc.setdefault(r["doc_id"], []).append({
             "text": r["text"],
             "doc_id": r["doc_id"],
             "page_number": r["page_number"] or 1,
             "chunk_id": r["chunk_id"] or "",
-            "distance": round(float(r["distance"]), 4),
-            "relevance_score": round(1 - float(r["distance"]), 4),
-        }
-        for r in result
+            "section_ref": r["section_ref"],
+            "location": r["location"],
+            "distance": round(distance, 4),
+            "relevance_score": round(1 - distance, 4),
+        })
+
+    merged: list[dict] = []
+    for d, chunks in by_doc.items():
+        chunks.sort(key=lambda c: c["distance"])
+        k = quotas.get(d, 0)
+        merged.extend(_apply_rerank(query, chunks, k) if settings.rerank_enabled else chunks[:k])
+
+    def score(c: dict) -> float:
+        return c.get("rerank_score", c["relevance_score"])
+
+    merged.sort(key=score, reverse=True)
+    logger.info(
+        f"[VectorStore] Multi-doc: {len(merged)} chunks from "
+        f"{sum(1 for v in by_doc.values() if v)}/{len(doc_ids)} documents (quotas={quotas})"
+    )
+    return merged
+
+
+def get_document_chunks(doc_id: str) -> list[dict]:
+    """Every chunk of a document in reading order (page text with clause refs)."""
+    _ensure_schema()
+    sql = text(f"""
+        SELECT chunk_id, page_number, text, section_ref, location
+        FROM {_TABLE} WHERE doc_id = :d ORDER BY chunk_index
+    """)
+    return [
+        {"chunk_id": r["chunk_id"], "doc_id": doc_id, "page_number": r["page_number"] or 1,
+         "text": r["text"], "section_ref": r["section_ref"], "location": r["location"]}
+        for r in _fetch(sql, {"d": doc_id})
     ]
 
-    if settings.rerank_enabled:
-        return _apply_rerank(query, all_chunks, top_k)
-    all_chunks.sort(key=lambda x: x["relevance_score"], reverse=True)
-    return all_chunks[:top_k]
+
+def retrieve_by_section(doc_id: str, section_ref: str) -> list[dict]:
+    """All chunks of one clause, in reading order, by its ref.
+
+    Matches the clause and its sub-clauses: "4.1" finds "4.1", "4.1(b)",
+    "4.1.2". Used when a document cites a clause by number (e.g. a rejection
+    letter citing clause 4.2) and we must read that exact clause.
+    """
+    _ensure_schema()
+    ref = section_ref.strip()
+    sql = text(f"""
+        SELECT chunk_id, page_number, text, section_ref, location
+        FROM {_TABLE}
+        WHERE doc_id = :d
+          AND (section_ref = :r OR section_ref LIKE :child_paren OR section_ref LIKE :child_dot)
+        ORDER BY chunk_index
+    """)
+    params = {"d": doc_id, "r": ref, "child_paren": f"{ref}(%", "child_dot": f"{ref}.%"}
+    rows = _fetch(sql, params)
+    return [
+        {
+            "text": r["text"], "page_number": r["page_number"] or 1, "chunk_id": r["chunk_id"],
+            "section_ref": r["section_ref"], "location": r["location"],
+        }
+        for r in rows
+    ]
 
 
 # ── Deletion ──────────────────────────────────────────────────────────────────

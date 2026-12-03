@@ -15,6 +15,8 @@ import os
 TEST_JWT_SECRET = "test-jwt-secret-do-not-use-in-prod"
 os.environ["SUPABASE_JWT_SECRET"] = TEST_JWT_SECRET
 os.environ["ALLOW_INSECURE_AUTH"] = "false"
+# Tests drive the queue explicitly (run_once); no background threads.
+os.environ["PROCESSING_WORKER_ENABLED"] = "false"
 
 import uuid
 from datetime import datetime, timedelta, timezone

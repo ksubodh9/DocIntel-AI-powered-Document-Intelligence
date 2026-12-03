@@ -36,6 +36,8 @@ from app.config.settings import get_settings
 from app.database.base import init_db
 from app.api.routes import router
 from app.api.admin import router as admin_router
+from app.api.cases import router as cases_router
+from app.api.pages import router as pages_router
 
 settings = get_settings()
 logging.basicConfig(
@@ -58,10 +60,18 @@ app = FastAPI(
 # Default limit applies to every route (per client IP). Tune via
 # RATE_LIMIT_REQUESTS / RATE_LIMIT_WINDOW.
 if _SLOWAPI_AVAILABLE:
-    limiter = Limiter(
-        key_func=get_remote_address,
-        default_limits=[f"{settings.rate_limit_requests} per {settings.rate_limit_window} seconds"],
-    )
+    # By default slowapi re-parses .env with Starlette's Config, which opens it
+    # in the locale encoding (cp1252 on Windows) and crashes on the UTF-8
+    # comments in .env. Every limiter setting comes from `settings` already, so
+    # point it at a file that never exists and silence the "not found" warning.
+    import warnings as _warnings
+    with _warnings.catch_warnings():
+        _warnings.simplefilter("ignore", UserWarning)
+        limiter = Limiter(
+            key_func=get_remote_address,
+            default_limits=[f"{settings.rate_limit_requests} per {settings.rate_limit_window} seconds"],
+            config_filename=".slowapi-no-config",
+        )
     app.state.limiter = limiter
     app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
     app.add_middleware(SlowAPIMiddleware)
@@ -163,12 +173,21 @@ async def generic_exception_handler(request: Request, exc: Exception):
     return response
 
 
+@app.on_event("shutdown")
+async def shutdown():
+    worker = getattr(app.state, "processing_worker", None)
+    if worker is not None:
+        worker.stop()
+
+
 @app.on_event("startup")
 async def startup():
     logger.info(f"Starting {settings.app_name} v{settings.app_version}")
     logger.info(f"LLM Provider : {settings.llm_provider}")
     logger.info(f"Embedding    : {settings.embedding_model}")
-    logger.info(f"Database     : {settings.database_url}")
+    import re as _re
+    _db_url_safe = _re.sub(r"(://[^:/@]+):.*@", r"\1:***@", settings.database_url)
+    logger.info(f"Database     : {_db_url_safe}")
 
     # Create data directories — wrap in try/except so a read-only source dir
     # (e.g. some Render/Railway environments) doesn't abort the startup and
@@ -209,6 +228,23 @@ async def startup():
             "TIP: If this is a Render/Railway deployment, set "
             "DATABASE_URL=sqlite:////tmp/pdf_agent.db in environment variables."
         )
+
+    # Background document processing (uploads return immediately as "queued").
+    if settings.processing_worker_enabled:
+        try:
+            from app.database.base import SessionLocal
+            from app.services.processing_worker import ProcessingWorker
+
+            app.state.processing_worker = ProcessingWorker(
+                SessionLocal,
+                threads=settings.processing_workers,
+                poll_seconds=settings.processing_poll_seconds,
+            )
+            app.state.processing_worker.start()
+        except Exception as e:
+            logger.error(f"Could not start the processing worker: {e}", exc_info=True)
+    else:
+        logger.warning("Processing worker disabled: queued uploads will not be processed.")
 
     def _warm_embeddings():
         try:
@@ -280,6 +316,8 @@ async def startup():
 
 app.include_router(router, prefix="/api/v1", tags=["PDF Agent"])
 app.include_router(admin_router, prefix="/api/v1", tags=["Admin"])
+app.include_router(cases_router, prefix="/api/v1", tags=["Cases"])
+app.include_router(pages_router, prefix="/api/v1", tags=["Pages"])
 
 
 @app.get("/")

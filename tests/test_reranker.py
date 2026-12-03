@@ -58,47 +58,51 @@ class TestApplyRerank:
 class TestRetrieveChunksWiring:
     """retrieve_chunks should over-fetch and rerank only when enabled."""
 
-    def _patch_collection(self, available: int):
-        """A collection whose query() honors n_results, like real ChromaDB."""
-        coll = MagicMock()
-        coll.count.return_value = available
+    # retrieve_chunks runs on pgvector now; the DB is reached only through
+    # _fetch, so these tests fake it and assert on the LIMIT it was asked for.
+    @staticmethod
+    def _fake_fetch(available: int):
+        def _fetch(sql, params):
+            k = min(params["k"], available)
+            return [
+                {"chunk_id": f"c{i}", "page_number": i + 1, "text": f"chunk {i}",
+                 "section_ref": None, "location": None, "distance": 0.1 * i}
+                for i in range(k)
+            ]
+        return MagicMock(side_effect=_fetch)
 
-        def _query(query_embeddings, n_results, include):
-            k = min(n_results, available)
-            return {
-                "documents": [[f"chunk {i}" for i in range(k)]],
-                "metadatas": [[{"page_number": i, "chunk_id": f"c{i}"} for i in range(k)]],
-                "distances": [[0.1 * i for i in range(k)]],
-            }
-
-        coll.query.side_effect = _query
-        return coll
-
-    def test_disabled_fetches_top_k_and_skips_rerank(self):
-        coll = self._patch_collection(available=50)
+    def _common(self, fetch):
         emb = MagicMock()
         emb.embed_query.return_value = [0.1] * 384
+        return [
+            patch("app.rag.vectorstore._ensure_schema"),
+            patch("app.rag.vectorstore._count_and_models", return_value=(50, {vs.settings.embedding_model})),
+            patch("app.rag.vectorstore.get_embedding_model", return_value=emb),
+            patch("app.rag.vectorstore._fetch", fetch),
+        ]
+
+    def test_disabled_fetches_top_k_and_skips_rerank(self):
+        fetch = self._fake_fetch(available=50)
+        patches = self._common(fetch)
         with patch.object(vs.settings, "rerank_enabled", False), \
-             patch("app.rag.vectorstore.get_embedding_model", return_value=emb), \
-             patch("app.rag.vectorstore.get_or_create_collection", return_value=coll), \
+             patches[0], patches[1], patches[2], patches[3], \
              patch("app.rag.vectorstore._apply_rerank") as rerank_spy:
             out = vs.retrieve_chunks("doc", "q", top_k=5)
 
         rerank_spy.assert_not_called()
-        assert coll.query.call_args.kwargs["n_results"] == 5
+        assert fetch.call_args.args[1]["k"] == 5
         assert len(out) == 5
+        assert out[0]["relevance_score"] == 1.0
 
     def test_enabled_overfetches_candidates_then_reranks(self):
-        coll = self._patch_collection(available=50)
-        emb = MagicMock()
-        emb.embed_query.return_value = [0.1] * 384
+        fetch = self._fake_fetch(available=50)
+        patches = self._common(fetch)
         with patch.object(vs.settings, "rerank_enabled", True), \
              patch.object(vs.settings, "rerank_candidates", 20), \
-             patch("app.rag.vectorstore.get_embedding_model", return_value=emb), \
-             patch("app.rag.vectorstore.get_or_create_collection", return_value=coll), \
+             patches[0], patches[1], patches[2], patches[3], \
              patch("app.rag.vectorstore._apply_rerank", return_value=[]) as rerank_spy:
             vs.retrieve_chunks("doc", "q", top_k=5)
 
-        assert coll.query.call_args.kwargs["n_results"] == 20
+        assert fetch.call_args.args[1]["k"] == 20
         rerank_spy.assert_called_once()
         assert rerank_spy.call_args.args[2] == 5  # truncates to top_k

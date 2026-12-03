@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 import { useDropzone } from "react-dropzone";
 import { Upload, FileText, Loader2, AlertCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { uploadDocument } from "@/lib/api";
+import { uploadDocument, waitForProcessing } from "@/lib/api";
 
 const ACCEPTED_TYPES = {
   "application/pdf": [".pdf"],
@@ -36,11 +36,21 @@ export default function UploadZone({ onSuccess }) {
     setProgress(5);
     try {
       const result = await uploadDocument(file, setProgress);
-      setProgress(100);
       if (result.status === "error") {
         setError(result.message || "Processing failed.");
+        return;
+      }
+      // Upload returns as soon as the file is stored ("queued"); extraction and
+      // indexing run on the server. Creep the bar from 30% toward 95% meanwhile.
+      setProgress(35);
+      const final = await waitForProcessing(result.document_id, {
+        onTick: (elapsed) => setProgress(Math.min(95, 35 + Math.round(60 * (1 - Math.exp(-elapsed / 30000))))),
+      });
+      setProgress(100);
+      if (final.status === "error") {
+        setError(final.error_message || "Processing failed.");
       } else {
-        onSuccess?.(result);
+        onSuccess?.({ ...result, status: final.status, page_count: final.page_count });
       }
     } catch (err) {
       setError(err.userMessage || "Upload failed. Please try again.");
@@ -75,8 +85,12 @@ export default function UploadZone({ onSuccess }) {
         {uploading ? (
           <>
             <Loader2 className="h-10 w-10 text-indigo-600 animate-spin mb-4" />
-            <p className="text-sm font-medium text-slate-700 dark:text-slate-200">Processing document...</p>
-            <p className="text-xs text-slate-400 mt-1 dark:text-slate-500">Extracting, chunking and embedding</p>
+            <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
+              {progress < 35 ? "Uploading document..." : "Processing document..."}
+            </p>
+            <p className="text-xs text-slate-400 mt-1 dark:text-slate-500">
+              {progress < 35 ? "Sending the file securely" : "Extracting, chunking and embedding"}
+            </p>
             {progress > 0 && (
               <div className="mt-4 w-full bg-slate-200 rounded-full h-1.5 dark:bg-slate-700">
                 <div

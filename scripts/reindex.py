@@ -40,6 +40,7 @@ from app.rag.vectorstore import (
     get_chroma_client,
 )
 from app.services.document_service import _make_table_chunks
+from app.storage import get_storage
 from app.utils.doc_utils import extract_document
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s  %(message)s")
@@ -58,11 +59,12 @@ def _collection_model(doc_id: str) -> str | None:
 
 def reindex_one(db, doc: Document) -> tuple[bool, str]:
     """Re-extract, re-chunk, and re-embed a single document. Returns (ok, message)."""
-    path = Path(doc.file_path)
-    if not path.exists():
-        return False, f"file missing on disk: {doc.file_path}"
-
-    content = extract_document(path, doc.original_filename)
+    storage = get_storage()
+    try:
+        with storage.local_copy(doc.file_path) as path:
+            content = extract_document(path, doc.original_filename)
+    except FileNotFoundError:
+        return False, f"original missing in {storage.backend_name} storage: {doc.file_path}"
     if not content.full_text.strip():
         return False, "no extractable text"
 

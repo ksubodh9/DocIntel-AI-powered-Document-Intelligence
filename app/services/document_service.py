@@ -6,8 +6,12 @@ Supports PDF, Word, PowerPoint, Excel, CSV, plain text, HTML, and images.
 
 import uuid
 import logging
+from datetime import datetime, timezone
+import mimetypes
+import os
+import tempfile
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Optional
 
 from sqlalchemy.orm import Session
@@ -18,6 +22,7 @@ from app.utils.doc_utils import extract_document, validate_document, DocumentExt
 from app.rag.chunker import chunk_pages, TextChunk
 from app.rag.vectorstore import index_chunks, retrieve_chunks, retrieve_chunks_multi, delete_collection
 from app.services.llm_service import LLMService, LLMError
+from app.storage import FileStorage, StorageError, build_key, get_storage
 from app.prompts.templates import (
     CLASSIFICATION_PROMPT,
     SHORT_SUMMARY_PROMPT,
@@ -35,126 +40,139 @@ logger = logging.getLogger(__name__)
 
 
 class DocumentService:
-    def __init__(self, db: Session, llm: LLMService):
+    def __init__(self, db: Session, llm: LLMService, storage: Optional[FileStorage] = None):
         self.db = db
         self.llm = llm
+        self.storage = storage or get_storage()
 
     # --------------------------------------------------------------------------
     # Upload
     # --------------------------------------------------------------------------
 
-    def save_upload(self, file_bytes: bytes, original_filename: str, user_id: str = None) -> Document:
-        t_start = time.perf_counter()
+    # --------------------------------------------------------------------------
+    # Upload pipeline: accept (in the request) -> process (in a worker)
+    # --------------------------------------------------------------------------
+
+    def accept_upload(self, file_bytes: bytes, original_filename: str, user_id: str = None) -> Document:
+        """Validate and durably store an upload, then queue it for processing.
+
+        Runs inside the request and stays fast: a bad file is rejected right
+        away (status=error), a good one is stored and left as status=queued for
+        the background worker. Only validated files ever reach storage.
+        """
         doc_id = str(uuid.uuid4())
-        logger.info(f"[Upload] START  file={original_filename}  size={len(file_bytes)/1024:.1f} KB  doc_id={doc_id}")
+        logger.info(f"[Upload] ACCEPT  file={original_filename}  size={len(file_bytes)/1024:.1f} KB  doc_id={doc_id}")
 
-        upload_dir = settings.upload_dir
-        upload_dir.mkdir(parents=True, exist_ok=True)
-        # Preserve original extension so format-specific extractors can open the file
-        ext = Path(original_filename).suffix.lower() or ".bin"
-        safe_name = f"{doc_id}{ext}"
-        file_path = upload_dir / safe_name
-        file_path.write_bytes(file_bytes)
-        logger.info(f"[Upload] File saved to disk: {file_path}")
-
+        key = build_key(doc_id, original_filename, user_id)
         doc = Document(
             id=doc_id, user_id=user_id,
-            filename=safe_name, original_filename=original_filename,
-            file_path=str(file_path), file_size=len(file_bytes), status="processing",
+            filename=PurePosixPath(key).name, original_filename=original_filename,
+            file_path=key,  # storage key, not a filesystem path
+            file_size=len(file_bytes), status="queued", processing_attempts=0,
         )
         self.db.add(doc)
         self.db.commit()
-        logger.info("[Upload] DB record created (status=processing)")
 
+        tmp = _write_temp_file(file_bytes, PurePosixPath(key).suffix)
         try:
-            logger.info("[Upload] Step 1/5 - Validating document...")
-            validate_document(file_path, original_filename)
-            logger.info("[Upload] Validation passed")
+            validate_document(tmp, original_filename)
+            self.storage.save(key, file_bytes, content_type=mimetypes.guess_type(original_filename)[0])
+            logger.info(f"[Upload] Stored ({self.storage.backend_name}: {key}); status=queued")
+        except PDFValidationError as e:
+            doc.status, doc.error_message = "error", str(e)
+            logger.info(f"[Upload] Rejected: {e}")
+        except StorageError as e:
+            doc.status, doc.error_message = "error", "We couldn't store this document. Please try again."
+            logger.error(f"[Upload] Storage error: {e}")
+        finally:
+            tmp.unlink(missing_ok=True)
 
-            logger.info("[Upload] Step 2/5 - Extracting text, tables, and metadata...")
-            t_extract = time.perf_counter()
-            pdf_content = extract_document(file_path, original_filename)
+        self.db.commit()
+        self.db.refresh(doc)
+        return doc
+
+    def process_document(self, doc: Document, max_attempts: int = 3) -> Document:
+        """Extract, chunk and embed a claimed document (status=processing).
+
+        Outcomes: ready; error for problems retrying can't fix (bad file, no
+        text); back to queued for unexpected failures while attempts remain.
+        """
+        t_start = time.perf_counter()
+        doc_id = doc.id
+        logger.info(f"[Process] START doc_id={doc_id} attempt={doc.processing_attempts}")
+        try:
+            with self.storage.local_copy(doc.file_path) as path:
+                content = extract_document(path, doc.original_filename)
             logger.info(
-                f"[Upload] Extraction done in {time.perf_counter()-t_extract:.1f}s  "
-                f"pages={pdf_content.page_count}  "
-                f"words={sum(p.word_count for p in pdf_content.pages)}  "
-                f"method={pdf_content.extraction_method}  "
-                f"scanned={pdf_content.is_scanned}  "
-                f"tables={len(pdf_content.tables)}"
+                f"[Process] Extracted in {time.perf_counter()-t_start:.1f}s  pages={content.page_count}  "
+                f"method={content.extraction_method}  scanned={content.is_scanned}  tables={len(content.tables)}"
             )
-            doc.page_count = pdf_content.page_count
-            doc.full_text = pdf_content.full_text
-            doc.doc_metadata = pdf_content.native_metadata
+            doc.page_count = content.page_count
+            doc.full_text = content.full_text
+            doc.doc_metadata = content.native_metadata
+            doc.has_tables = bool(content.tables)
+            doc.table_count = len(content.tables)
+            doc.tables = [
+                {"page": t.page_number, "caption": t.caption, "markdown": t.markdown}
+                for t in content.tables
+            ] or None
 
-            if pdf_content.tables:
-                doc.has_tables = True
-                doc.table_count = len(pdf_content.tables)
-                doc.tables = [
-                    {"page": t.page_number, "caption": t.caption, "markdown": t.markdown}
-                    for t in pdf_content.tables
-                ]
-            else:
-                doc.has_tables = False
-                doc.table_count = 0
+            if content.is_scanned and content.extraction_method != "ocr":
+                from app.utils.pdf_utils import ocr_unavailable_reason
+                reason = ocr_unavailable_reason()
+                if reason:
+                    logger.error(f"[Process] OCR unavailable for scanned document {doc_id}: {reason}")
+                    return self._finish(doc, "error", "This looks like a scan, and the server can't read scans "
+                                                      "right now. Please try again later.")
+                return self._finish(doc, "error", "This scan couldn't be read. Try again in good light, "
+                                                  "flat and in focus.")
+            if not content.full_text.strip():
+                return self._finish(doc, "error", "Could not extract any text from this document.")
 
-            if pdf_content.is_scanned and pdf_content.extraction_method != "ocr":
-                doc.status = "error"
-                doc.error_message = (
-                    "Scanned document detected and OCR is not available. "
-                    "Install pytesseract to process scanned documents."
-                )
-                self.db.commit()
-                logger.warning("[Upload] ABORTED - scanned document, OCR unavailable")
-                return doc
+            chunks = chunk_pages(content.pages, doc_id)
+            if content.tables:
+                chunks.extend(_make_table_chunks(content.tables, doc_id, len(chunks)))
 
-            if not pdf_content.full_text.strip():
-                doc.status = "error"
-                doc.error_message = "Could not extract any text from this document."
-                self.db.commit()
-                logger.warning("[Upload] ABORTED - no text extracted")
-                return doc
-
-            logger.info(f"[Upload] Text preview: {pdf_content.full_text[:200].strip()!r}...")
-
-            logger.info("[Upload] Step 3/5 - Chunking text...")
-            t_chunk = time.perf_counter()
-            chunks = chunk_pages(pdf_content.pages, doc_id)
-
-            if pdf_content.tables:
-                table_chunks = _make_table_chunks(pdf_content.tables, doc_id, len(chunks))
-                chunks.extend(table_chunks)
-                logger.info(f"[Upload] Added {len(table_chunks)} table chunk(s)")
-
-            logger.info(
-                f"[Upload] Chunking done in {time.perf_counter()-t_chunk:.1f}s  "
-                f"chunks={len(chunks)}"
-            )
-
-            logger.info(f"[Upload] Step 4/5 - Embedding {len(chunks)} chunks...")
             t_embed = time.perf_counter()
-            collection_name = index_chunks(doc_id, chunks)
-            logger.info(
-                f"[Upload] Embedding + indexing done in {time.perf_counter()-t_embed:.1f}s  "
-                f"collection={collection_name}"
-            )
-            doc.collection_name = collection_name
+            doc.collection_name = index_chunks(doc_id, chunks)
+            logger.info(f"[Process] Embedded {len(chunks)} chunks in {time.perf_counter()-t_embed:.1f}s")
 
-            total_words = sum(p.word_count for p in pdf_content.pages)
+            total_words = sum(p.word_count for p in content.pages)
             doc.doc_metadata = {**(doc.doc_metadata or {}), "word_count": total_words}
-
-            doc.status = "ready"
-            logger.info(f"[Upload] COMPLETE in {time.perf_counter()-t_start:.1f}s  status=ready")
+            doc = self._finish(doc, "ready", None)
+            logger.info(f"[Process] COMPLETE doc_id={doc_id} in {time.perf_counter()-t_start:.1f}s")
+            return doc
 
         except PDFValidationError as e:
-            doc.status = "error"
-            doc.error_message = str(e)
-            logger.error(f"[Upload] Validation error: {e}")
+            return self._finish(doc, "error", str(e))
+        except FileNotFoundError:
+            return self._finish(doc, "error", "The original file is missing. Please upload it again.")
         except Exception as e:
-            doc.status = "error"
-            # Generic, safe message for the client; full detail goes to the logs.
-            doc.error_message = "We couldn't process this document. Please try again."
-            logger.exception(f"[Upload] Unexpected error: {e}")
+            self.db.rollback()
+            doc = self.db.get(Document, doc_id)
+            if (doc.processing_attempts or 0) < max_attempts:
+                logger.warning(f"[Process] Attempt {doc.processing_attempts} failed, will retry: {e}")
+                doc.status, doc.claimed_at = "queued", None
+                self.db.commit()
+                return doc
+            logger.exception(f"[Process] Giving up on {doc_id} after {doc.processing_attempts} attempts: {e}")
+            return self._finish(doc, "error", "We couldn't process this document. Please try again.")
 
+    def save_upload(self, file_bytes: bytes, original_filename: str, user_id: str = None) -> Document:
+        """Accept and process in one call (scripts and tests; the API queues)."""
+        doc = self.accept_upload(file_bytes, original_filename, user_id)
+        if doc.status != "queued":
+            return doc
+        doc.status, doc.claimed_at = "processing", _utcnow()
+        doc.processing_attempts = (doc.processing_attempts or 0) + 1
+        self.db.commit()
+        return self.process_document(doc)
+
+    def _finish(self, doc: Document, status: str, error: Optional[str]) -> Document:
+        doc.status, doc.error_message = status, error
+        doc.processed_at, doc.claimed_at = _utcnow(), None
+        if error:
+            logger.warning(f"[Process] doc_id={doc.id} -> {status}: {error}")
         self.db.commit()
         self.db.refresh(doc)
         return doc
@@ -301,7 +319,7 @@ class DocumentService:
         logger.info(f"[MultiChat] docs={doc_ids}  question={user_message!r}")
 
         t_retrieve = time.perf_counter()
-        chunks = retrieve_chunks_multi(doc_ids, user_message, top_k=settings.top_k_retrieval)
+        chunks = retrieve_chunks_multi(doc_ids, user_message)  # per-document quotas
         logger.info(f"[MultiChat] Retrieved {len(chunks)} chunks in {time.perf_counter()-t_retrieve:.2f}s")
 
         for c in chunks:
@@ -311,7 +329,7 @@ class DocumentService:
         context_parts = []
         for i, c in enumerate(chunks, 1):
             doc_name = c.get("document_name", "Unknown")
-            context_parts.append(f"[Chunk {i} | {doc_name} | Page {c['page_number']}]\n{c['text']}")
+            context_parts.append(f"[Chunk {i} | {doc_name} | Page {c['page_number']}{_clause_label(c)}]\n{c['text']}")
         context = "\n\n---\n\n".join(context_parts) if context_parts else ""
 
         # Apply same relevance threshold as single-doc chat
@@ -326,7 +344,7 @@ class DocumentService:
             context_parts = []
             for i, c in enumerate(relevant_chunks, 1):
                 doc_name = c.get("document_name", "Unknown")
-                context_parts.append(f"[Chunk {i} | {doc_name} | Page {c['page_number']}]\n{c['text']}")
+                context_parts.append(f"[Chunk {i} | {doc_name} | Page {c['page_number']}{_clause_label(c)}]\n{c['text']}")
             context = "\n\n---\n\n".join(context_parts)
 
             prompt = QA_USER_PROMPT.format(context=context, history="", question=user_message)
@@ -342,11 +360,13 @@ class DocumentService:
                         "page": c["page_number"],
                         "text": c["text"][:300] + ("..." if len(c["text"]) > 300 else ""),
                         "chunk_id": c["chunk_id"],
+                        "section": c.get("section_ref"),
+                        "location": c.get("location"),
                         "relevance_score": round(c["relevance_score"], 3),
                         "document_id": c.get("doc_id", ""),
                         "document_name": c.get("document_name", ""),
                     }
-                    for c in relevant_chunks[:3]
+                    for c in _pick_citations(relevant_chunks, limit=max(3, min(len(doc_ids), 6)))
                 ]
 
         msg_id = str(uuid.uuid4())
@@ -408,7 +428,7 @@ class DocumentService:
         for i, c in enumerate(relevant_chunks, 1):
             logger.info(f"[Chat] Using chunk {i} (page={c['page_number']} score={c['relevance_score']:.3f}): {c['text'][:100]}...")
 
-        context_parts = [f"[Chunk {i} | Page {c['page_number']}]\n{c['text']}" for i, c in enumerate(relevant_chunks, 1)]
+        context_parts = [f"[Chunk {i} | Page {c['page_number']}{_clause_label(c)}]\n{c['text']}" for i, c in enumerate(relevant_chunks, 1)]
         context = "\n\n---\n\n".join(context_parts)
         history = self._format_history(doc_id, last_n=6) if include_history else ""
 
@@ -440,6 +460,8 @@ class DocumentService:
                 "page": c["page_number"],
                 "text": c["text"][:300] + ("..." if len(c["text"]) > 300 else ""),
                 "chunk_id": c["chunk_id"],
+                "section": c.get("section_ref"),
+                "location": c.get("location"),
                 "relevance_score": round(c["relevance_score"], 3),
             }
             for c in relevant_chunks[:3]
@@ -451,12 +473,16 @@ class DocumentService:
             return doc.full_text
         logger.warning(f"[Service] full_text not cached for doc {doc.id} -- re-parsing")
         try:
-            pdf_content = extract_pdf(Path(doc.file_path), doc.original_filename)
-            doc.full_text = pdf_content.full_text
+            with self.storage.local_copy(doc.file_path) as path:
+                content = extract_document(path, doc.original_filename)
+            doc.full_text = content.full_text
             self.db.commit()
-            return pdf_content.full_text
+            return content.full_text
+        except FileNotFoundError:
+            logger.error(f"[Service] Original file missing in {self.storage.backend_name} storage: {doc.file_path}")
+            return ""
         except Exception as e:
-            logger.error(f"[Service] Failed to re-parse PDF: {e}")
+            logger.error(f"[Service] Failed to re-parse document: {e}")
             return ""
 
     def _get_text_preview(self, doc: Document, max_chars: int = 3000) -> str:
@@ -482,6 +508,39 @@ class DocumentService:
 # --------------------------------------------------------------------------
 # Helper: make RAG chunks from extracted tables
 # --------------------------------------------------------------------------
+
+def _utcnow() -> datetime:
+    """Naive UTC timestamp (stored the same way on SQLite and Postgres)."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _pick_citations(chunks: list[dict], limit: int) -> list[dict]:
+    """Best chunk of each document first, then the rest by relevance.
+
+    Chunks arrive in relevance order; taking the first N would often cite only
+    the strongest document even when the answer drew on several.
+    """
+    seen: set = set()
+    firsts, rest = [], []
+    for c in chunks:
+        (rest if c.get("doc_id") in seen else firsts).append(c)
+        seen.add(c.get("doc_id"))
+    return (firsts + rest)[:limit]
+
+
+def _clause_label(chunk: dict) -> str:
+    """' | Clause 4.1(b)' for the LLM context header, when the chunk has a ref."""
+    ref = chunk.get("section_ref")
+    return f" | Clause {ref}" if ref else ""
+
+
+def _write_temp_file(data: bytes, suffix: str) -> Path:
+    """Write bytes to a temp file that keeps ``suffix``; caller deletes it."""
+    fd, tmp = tempfile.mkstemp(suffix=suffix)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(data)
+    return Path(tmp)
+
 
 def _make_table_chunks(tables, doc_id: str, start_index: int) -> list:
     """Wrap each extracted table as a TextChunk so it is indexed in ChromaDB."""

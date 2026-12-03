@@ -52,7 +52,7 @@ SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 def init_db() -> None:
     """Create all tables and run lightweight schema migrations."""
-    from app.models import document, usage, feedback, user_credential   # noqa: F401 — registers models
+    from app.models import document, usage, feedback, user_credential, case   # noqa: F401 — registers models
     Base.metadata.create_all(bind=engine)
     _migrate_schema()
 
@@ -80,11 +80,14 @@ def _migrate_schema() -> None:
             ("full_text",                  "TEXT"),
             ("error_message",              "TEXT"),
             ("doc_metadata",               "JSON"),
-            ("has_tables",                 "BOOLEAN DEFAULT 0"),
+            ("has_tables",                 "BOOLEAN DEFAULT FALSE"),
             ("table_count",               "INTEGER DEFAULT 0"),
             ("tables",                     "JSON"),
             ("collection_name",            "VARCHAR(255)"),
-            ("updated_at",                 "DATETIME"),
+            ("updated_at",                 "TIMESTAMP"),
+            ("processing_attempts",        "INTEGER DEFAULT 0"),
+            ("claimed_at",                 "TIMESTAMP"),
+            ("processed_at",               "TIMESTAMP"),
         ],
         "user_credentials": [],
         "usage_events": [
@@ -97,21 +100,14 @@ def _migrate_schema() -> None:
         for table_name, columns in MIGRATIONS.items():
             if not columns:
                 continue
-            # Get existing columns
+            # Dialect-agnostic inspection. (A PRAGMA attempt on Postgres aborts
+            # the transaction, which silently skipped every migration there.)
             try:
-                result = conn.execute(sa.text(f"PRAGMA table_info({table_name})"))
-                existing = {row[1] for row in result.fetchall()}  # row[1] = column name
-            except Exception:
-                # PostgreSQL: use information_schema instead
-                try:
-                    result = conn.execute(sa.text(
-                        "SELECT column_name FROM information_schema.columns "
-                        f"WHERE table_name = '{table_name}'"
-                    ))
-                    existing = {row[0] for row in result.fetchall()}
-                except Exception as e:
-                    log.warning(f"Could not inspect {table_name}: {e}")
-                    continue
+                existing = {c["name"] for c in sa.inspect(conn).get_columns(table_name)}
+            except Exception as e:
+                conn.rollback()
+                log.warning(f"Could not inspect {table_name}: {e}")
+                continue
 
             for col_name, col_def in columns:
                 if col_name not in existing:
@@ -122,6 +118,7 @@ def _migrate_schema() -> None:
                         conn.commit()
                         log.info(f"Schema migration: added {table_name}.{col_name}")
                     except Exception as e:
+                        conn.rollback()  # keep the connection usable for the next column
                         log.warning(f"Could not add {table_name}.{col_name}: {e}")
 
 

@@ -19,10 +19,22 @@ settings = get_settings()
 
 
 @dataclass
+class TextBlock:
+    """A run of page text and where it sits on the page (PDF points)."""
+    start: int                                # char offset in PageContent.text
+    end: int
+    bbox: tuple[float, float, float, float]   # x0, y0, x1, y1; origin top-left
+
+
+@dataclass
 class PageContent:
     page_number: int          # 1-indexed
     text: str
     word_count: int = 0
+    # Layout, when the extractor knows it (PyMuPDF text PDFs). Empty otherwise.
+    width: float = 0.0
+    height: float = 0.0
+    blocks: list[TextBlock] = field(default_factory=list)
 
     def __post_init__(self):
         self.word_count = len(self.text.split())
@@ -94,13 +106,31 @@ def extract_native_metadata(file_path: Path) -> dict:
 
 
 def extract_text_pymupdf(file_path: Path) -> list[PageContent]:
+    """Page text built block by block, so every character maps to a page box."""
     pages: list[PageContent] = []
     doc = fitz.open(str(file_path))
     for page_num in range(doc.page_count):
         page = doc[page_num]
-        text = page.get_text("text")
-        text = clean_text(text)
-        pages.append(PageContent(page_number=page_num + 1, text=text))
+        parts: list[str] = []
+        blocks: list[TextBlock] = []
+        offset = 0
+        # (x0, y0, x1, y1, text, block_no, block_type); type 0 = text, 1 = image
+        for x0, y0, x1, y1, raw, _no, btype in page.get_text("blocks", sort=True):
+            if btype != 0:
+                continue
+            block_text = clean_text(raw)
+            if not block_text:
+                continue
+            if parts:
+                offset += 1  # the "\n" joining blocks
+            blocks.append(TextBlock(offset, offset + len(block_text),
+                                    (round(x0, 1), round(y0, 1), round(x1, 1), round(y1, 1))))
+            parts.append(block_text)
+            offset += len(block_text)
+        pages.append(PageContent(
+            page_number=page_num + 1, text="\n".join(parts),
+            width=round(page.rect.width, 1), height=round(page.rect.height, 1), blocks=blocks,
+        ))
     doc.close()
     return pages
 
@@ -165,13 +195,33 @@ def _table_to_markdown(table: list[list]) -> str:
     return "\n".join(lines)
 
 
+def get_pytesseract():
+    """Import pytesseract and point it at TESSERACT_CMD when that is set."""
+    import pytesseract
+    if settings.tesseract_cmd:
+        pytesseract.pytesseract.tesseract_cmd = settings.tesseract_cmd
+    return pytesseract
+
+
+def ocr_unavailable_reason() -> Optional[str]:
+    """None when OCR works; otherwise what is missing, for logs and error messages."""
+    try:
+        get_pytesseract().get_tesseract_version()
+        return None
+    except ImportError:
+        return "the pytesseract package is not installed (pip install pytesseract Pillow)"
+    except Exception:
+        where = settings.tesseract_cmd or "PATH"
+        return f"the Tesseract program was not found ({where}); install it and set TESSERACT_CMD"
+
+
 def ocr_page_pymupdf(page) -> str:
     """
     Render a single PyMuPDF page to an image and run pytesseract OCR.
     Falls back to empty string if pytesseract is not installed.
     """
     try:
-        import pytesseract
+        pytesseract = get_pytesseract()
         from PIL import Image
         import io
         mat = fitz.Matrix(2.0, 2.0)  # 2x scale for better OCR accuracy
