@@ -1,12 +1,12 @@
-// What needs the user's attention, derived from their documents and cases.
+// What needs the user's attention, derived from their documents, cases and the
+// dated alerts (renewals, waiting periods, grievance deadlines; see dateAlerts.ts).
 // Pure, so Home and Alerts show the same list and it can be tested.
-// (Clause-derived date alerts, e.g. "waiting period ends", arrive with the
-// alerts backend; they'll join this list.)
 
 import type { Case, DocumentDetail } from './api';
 import { raiseCount } from './claimCheck';
+import { visible, type DateAlert } from './dateAlerts';
 
-export type AlertKind = 'claim' | 'document';
+export type AlertKind = 'claim' | 'document' | 'policy';
 export type AlertTone = 'danger' | 'warn' | 'info';
 
 export interface AttentionItem {
@@ -20,14 +20,18 @@ export interface AttentionItem {
   href: { pathname: string; params: Record<string, string> };
 }
 
-export function attentionItems(docs: DocumentDetail[] | null, cases: Case[] | null): AttentionItem[] {
-  const items: AttentionItem[] = [];
+export function attentionItems(docs: DocumentDetail[] | null, cases: Case[] | null, dated: DateAlert[] = []): AttentionItem[] {
+  const items: AttentionItem[] = visible(dated).map(({ id, kind, tone, action, title, subtitle, href }) => ({
+    id, kind, tone, action, title, subtitle, href,
+  }));
+  // A sent grievance supersedes the "points to raise" nudge for the same case.
+  const handled = new Set(dated.filter((d) => d.kind === 'claim').map((d) => d.href.params.caseId));
 
   for (const c of cases ?? []) {
     const href = { pathname: '/case/[id]', params: { id: c.id } };
     if (c.status === 'done') {
       const n = raiseCount(c.result?.findings ?? []);
-      if (n > 0) {
+      if (n > 0 && !handled.has(c.id)) {
         items.push({
           id: `case-raise-${c.id}`, kind: 'claim', tone: 'danger', action: true, href,
           title: `${c.title}: ${n} point${n === 1 ? '' : 's'} to raise`,
@@ -68,16 +72,18 @@ export function attentionItems(docs: DocumentDetail[] | null, cases: Case[] | nu
     }
   }
 
-  // Things to act on first; within that, claims before documents.
-  const rank = (i: AttentionItem) => (i.action ? 0 : 2) + (i.kind === 'claim' ? 0 : 1);
+  // Things to act on first; within that, claims, then policies, then documents.
+  const order = { claim: 0, policy: 1, document: 2 };
+  const rank = (i: AttentionItem) => (i.action ? 0 : 3) + order[i.kind];
   return items.sort((a, b) => rank(a) - rank(b));
 }
 
-export type AlertFilter = 'all' | 'action' | 'claims' | 'documents';
+export type AlertFilter = 'all' | 'action' | 'claims' | 'policies' | 'documents';
 
 export function filterItems(items: AttentionItem[], f: AlertFilter): AttentionItem[] {
   if (f === 'action') return items.filter((i) => i.action);
   if (f === 'claims') return items.filter((i) => i.kind === 'claim');
+  if (f === 'policies') return items.filter((i) => i.kind === 'policy');
   if (f === 'documents') return items.filter((i) => i.kind === 'document');
   return items;
 }

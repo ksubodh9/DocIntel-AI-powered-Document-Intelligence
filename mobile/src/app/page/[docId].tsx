@@ -4,7 +4,7 @@ import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, useW
 
 import { pageImagePath } from '../../lib/api';
 import { api, authedImageSource } from '../../lib/client';
-import { colors, radius } from '../../theme';
+import { colors, radius, font } from '../../theme';
 
 /** One page of a document as the server renders it, with the quoted clause highlighted. */
 export default function PageView() {
@@ -44,7 +44,7 @@ export default function PageView() {
 
   const imgWidth = width - 24;
   return (
-    <View style={{ flex: 1, backgroundColor: '#E9E9E4' }}>
+    <View style={{ flex: 1, backgroundColor: colors.border }}>
       <Stack.Screen options={{ title: title ? `${title} · page ${current}` : `Page ${current}` }} />
       <ScrollView contentContainerStyle={styles.scroll} maximumZoomScale={3} minimumZoomScale={1} centerContent>
         {error ? (
@@ -79,9 +79,9 @@ export default function PageView() {
 
 const styles = StyleSheet.create({
   scroll: { padding: 12, alignItems: 'center' },
-  error: { color: colors.danger, marginTop: 40, fontSize: 14 },
+  error: { color: colors.danger, marginTop: 40, fontFamily: font.regular, fontSize: 14 },
   bar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 12, backgroundColor: colors.surface, borderTopWidth: 1, borderTopColor: colors.border },
   navBtn: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: radius.pill, backgroundColor: colors.brandSoft },
-  navText: { color: colors.brandDark, fontWeight: '700', fontSize: 14 },
-  pageText: { fontSize: 14, color: colors.text, fontWeight: '600' },
+  navText: { color: colors.brandDark, fontFamily: font.bold, fontSize: 14 },
+  pageText: { fontSize: 14, color: colors.text, fontFamily: font.semibold },
 });

@@ -6,7 +6,7 @@ import { DocumentRow } from '../components/DocumentRow';
 import { UploadList } from '../components/UploadList';
 import { Button, EmptyState } from '../components/ui';
 import { useDocuments } from '../hooks/useDocuments';
-import { colors } from '../theme';
+import { colors, font } from '../theme';
 
 export default function Documents() {
   const { docs, error, refreshing, refresh } = useDocuments();
@@ -51,5 +51,5 @@ export default function Documents() {
 
 const styles = StyleSheet.create({
   list: { padding: 20, paddingTop: 8 },
-  error: { color: colors.danger, fontSize: 13 },
+  error: { color: colors.danger, fontFamily: font.regular, fontSize: 13 },
 });

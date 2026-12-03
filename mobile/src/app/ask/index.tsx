@@ -5,7 +5,7 @@ import { DocumentRow } from '../../components/DocumentRow';
 import { Button, EmptyState } from '../../components/ui';
 import { useDocuments } from '../../hooks/useDocuments';
 import type { DocumentDetail } from '../../lib/api';
-import { colors } from '../../theme';
+import { colors, font } from '../../theme';
 
 const looksLikePolicy = (d: DocumentDetail) =>
   /polic|wording|insur|schedule|mediclaim|health/i.test(`${d.original_filename ?? d.filename} ${d.document_type ?? ''}`);
@@ -49,7 +49,7 @@ function PickRow({ d, onPress }: { d: DocumentDetail; onPress: () => void }) {
 
 const styles = StyleSheet.create({
   container: { padding: 20, gap: 10 },
-  lead: { fontSize: 14, color: colors.muted, lineHeight: 20, marginBottom: 4 },
-  h2: { fontSize: 13, fontWeight: '700', color: colors.muted, textTransform: 'uppercase', letterSpacing: 0.5, marginTop: 8 },
-  error: { color: colors.danger, fontSize: 13 },
+  lead: { fontFamily: font.regular, fontSize: 14, color: colors.muted, lineHeight: 20, marginBottom: 4 },
+  h2: { fontSize: 13, fontFamily: font.bold, color: colors.muted, textTransform: 'uppercase', letterSpacing: 0.5, marginTop: 8 },
+  error: { color: colors.danger, fontFamily: font.regular, fontSize: 13 },
 });

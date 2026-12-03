@@ -7,7 +7,7 @@ import { UploadList } from '../components/UploadList';
 import { Button } from '../components/ui';
 import { useUploads } from '../context/UploadsContext';
 import { sharedToUploads } from '../lib/shared';
-import { colors } from '../theme';
+import { colors, font } from '../theme';
 
 export default function HandleShare() {
   const { resolvedSharedPayloads, isResolving, error, clearSharedPayloads } = useIncomingShare();
@@ -54,6 +54,6 @@ export default function HandleShare() {
 const styles = StyleSheet.create({
   container: { flex: 1, padding: 20, gap: 12 },
   center: { alignItems: 'center', gap: 10, padding: 24 },
-  muted: { fontSize: 14, color: colors.muted },
-  error: { fontSize: 14, color: colors.danger },
+  muted: { fontFamily: font.regular, fontSize: 14, color: colors.muted },
+  error: { fontFamily: font.regular, fontSize: 14, color: colors.danger },
 });

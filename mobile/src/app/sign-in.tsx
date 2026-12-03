@@ -1,19 +1,33 @@
-import { Ionicons } from '@expo/vector-icons';
+import { Stack, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { Logo } from '../components/brand';
 import { Button } from '../components/ui';
+import Welcome from './welcome';
 import { useAuth } from '../context/AuthContext';
-import { colors, radius } from '../theme';
+import { colors, radius, font } from '../theme';
 
 export default function SignIn() {
   const { signIn, signUp, configured } = useAuth();
-  const [mode, setMode] = useState<'in' | 'up'>('in');
+  const params = useLocalSearchParams<{ mode?: string }>();
+  const [mode, setMode] = useState<'in' | 'up'>(params.mode === 'up' ? 'up' : 'in');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+
+  // Signed-out visits (first launch, after sign-out) arrive without a mode:
+  // show the welcome screen; its buttons come back here with a mode.
+  // The header must be hidden here: its background would cover the logo.
+  if (!params.mode)
+    return (
+      <>
+        <Stack.Screen options={{ headerShown: false }} />
+        <Welcome />
+      </>
+    );
 
   const valid = /\S+@\S+\.\S+/.test(email) && password.length >= (mode === 'up' ? 8 : 1);
 
@@ -30,13 +44,10 @@ export default function SignIn() {
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
           <View style={styles.brand}>
-            <View style={styles.logo}>
-              <Ionicons name="shield-checkmark" size={30} color="#FFFFFF" />
-            </View>
-            <Text style={styles.brandName}>DocIntel</Text>
+            <Logo height={56} tagline />
           </View>
           <Text style={styles.title}>{mode === 'in' ? 'Sign in' : 'Create your account'}</Text>
-          <Text style={styles.sub}>Know what your insurance papers really say, and what you're owed.</Text>
+          <Text style={styles.sub}>{mode === 'in' ? 'Welcome back. Your policies and checks are waiting.' : 'Free to use. Your documents stay private and are never shared.'}</Text>
 
           {!configured && (
             <Text style={styles.warning}>
@@ -92,15 +103,13 @@ export default function SignIn() {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.bg },
   container: { padding: 24, paddingTop: 48 },
-  brand: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 32 },
-  logo: { width: 44, height: 44, borderRadius: 14, backgroundColor: colors.brand, alignItems: 'center', justifyContent: 'center' },
-  brandName: { fontSize: 20, fontWeight: '700', color: colors.text },
-  title: { fontSize: 26, fontWeight: '700', color: colors.text, letterSpacing: -0.4 },
-  sub: { fontSize: 14, color: colors.muted, marginTop: 6, marginBottom: 20, lineHeight: 20 },
-  warning: { backgroundColor: colors.warnSoft, color: colors.warn, padding: 12, borderRadius: radius.sm, fontSize: 13, marginBottom: 12 },
-  label: { fontSize: 13, fontWeight: '600', color: colors.text, marginTop: 14, marginBottom: 6 },
-  input: { height: 48, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, paddingHorizontal: 14, fontSize: 15, color: colors.text },
-  message: { color: colors.danger, fontSize: 13, marginTop: 12 },
+  brand: { alignItems: 'center', marginBottom: 40 },
+  title: { fontSize: 26, fontFamily: font.bold, color: colors.heading, letterSpacing: -0.4, textAlign: 'center' },
+  sub: { fontFamily: font.regular, fontSize: 14, color: colors.muted, marginTop: 6, marginBottom: 20, lineHeight: 20, textAlign: 'center' },
+  warning: { backgroundColor: colors.warnSoft, color: colors.warn, padding: 12, borderRadius: radius.sm, fontFamily: font.regular, fontSize: 13, marginBottom: 12 },
+  label: { fontSize: 13, fontFamily: font.semibold, color: colors.text, marginTop: 14, marginBottom: 6 },
+  input: { height: 48, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, paddingHorizontal: 14, fontFamily: font.regular, fontSize: 15, color: colors.text },
+  message: { color: colors.danger, fontFamily: font.regular, fontSize: 13, marginTop: 12 },
   switch: { alignItems: 'center', padding: 16 },
-  switchText: { color: colors.brand, fontWeight: '600', fontSize: 14 },
+  switchText: { color: colors.brand, fontFamily: font.semibold, fontSize: 14 },
 });

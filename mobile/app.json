@@ -1,11 +1,11 @@
 {
   "expo": {
-    "name": "DocIntel",
+    "name": "BimaVani",
     "slug": "docintel",
     "scheme": "docintel",
     "version": "0.1.0",
     "orientation": "portrait",
-    "icon": "./assets/icon.png",
+    "icon": "./assets/brand/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": false,
@@ -14,10 +14,9 @@
     "android": {
       "package": "com.ksubodh9.docintel",
       "adaptiveIcon": {
-        "backgroundColor": "#0F5E4E",
-        "foregroundImage": "./assets/android-icon-foreground.png",
-        "backgroundImage": "./assets/android-icon-background.png",
-        "monochromeImage": "./assets/android-icon-monochrome.png"
+        "backgroundColor": "#123F3A",
+        "foregroundImage": "./assets/brand/adaptive-icon.png",
+        "monochromeImage": "./assets/brand/adaptive-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
       "permissions": [
@@ -27,7 +26,7 @@
       ]
     },
     "web": {
-      "favicon": "./assets/favicon.png"
+      "favicon": "./assets/brand/favicon.png"
     },
     "plugins": [
       "expo-router",
@@ -50,7 +49,7 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "DocIntel uses the camera to scan your policy papers, letters and bills.",
+          "cameraPermission": "BimaVani uses the camera to scan your policy papers, letters and bills.",
           "microphonePermission": false,
           "recordAudioAndroid": false
         }
@@ -58,7 +57,28 @@
       [
         "expo-local-authentication",
         {
-          "faceIDPermission": "DocIntel uses Face ID to keep your health and insurance documents locked."
+          "faceIDPermission": "BimaVani uses Face ID to keep your health and insurance documents locked."
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/brand/splash-icon.png",
+          "imageWidth": 180,
+          "resizeMode": "contain",
+          "backgroundColor": "#F7F5ED",
+          "dark": {
+            "image": "./assets/brand/splash-icon-dark.png",
+            "backgroundColor": "#123F3A"
+          }
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/brand/notification-icon.png",
+          "color": "#237A68",
+          "defaultChannel": "reminders"
         }
       ]
     ],
@@ -72,6 +92,8 @@
         "projectId": "8fa904c4-f2a6-48f0-aaf9-673944442c8a"
       }
     },
-    "owner": "subodhbg"
+    "owner": "subodhbg",
+    "backgroundColor": "#F7F5ED",
+    "primaryColor": "#123F3A"
   }
 }

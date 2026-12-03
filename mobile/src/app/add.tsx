@@ -6,7 +6,7 @@ import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-nati
 import { UploadList } from '../components/UploadList';
 import { useUploads } from '../context/UploadsContext';
 import { pickFiles, scanDocument, scannerAvailable } from '../lib/intake';
-import { colors, radius } from '../theme';
+import { colors, radius, font } from '../theme';
 
 export default function AddDocuments() {
   const { queue } = useUploads();
@@ -62,7 +62,7 @@ export default function AddDocuments() {
       <View style={styles.hint}>
         <Ionicons name="logo-whatsapp" size={20} color={colors.brand} />
         <Text style={styles.hintText}>
-          Got it on WhatsApp or email? Open the file there, tap Share, and choose DocIntel.
+          Got it on WhatsApp or email? Open the file there, tap Share, and choose BimaVani.
         </Text>
       </View>
 
@@ -105,13 +105,13 @@ function Option(props: {
 
 const styles = StyleSheet.create({
   container: { padding: 20, gap: 12 },
-  lead: { fontSize: 14, color: colors.muted, marginBottom: 4 },
+  lead: { fontFamily: font.regular, fontSize: 14, color: colors.muted, marginBottom: 4 },
   option: { flexDirection: 'row', gap: 14, alignItems: 'center', backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: 16 },
   optionIcon: { width: 52, height: 52, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
-  optionTitle: { fontSize: 15, fontWeight: '600', color: colors.text },
-  optionBody: { fontSize: 13, color: colors.muted, lineHeight: 18 },
+  optionTitle: { fontSize: 15, fontFamily: font.semibold, color: colors.text },
+  optionBody: { fontFamily: font.regular, fontSize: 13, color: colors.muted, lineHeight: 18 },
   hint: { flexDirection: 'row', gap: 10, padding: 14, borderRadius: radius.md, backgroundColor: colors.brandSoft, marginBottom: 8 },
-  hintText: { flex: 1, fontSize: 13, color: colors.brandDark, lineHeight: 18 },
+  hintText: { flex: 1, fontFamily: font.regular, fontSize: 13, color: colors.brandDark, lineHeight: 18 },
   done: { alignItems: 'center', padding: 16 },
-  doneText: { fontSize: 15, fontWeight: '700', color: colors.brand },
+  doneText: { fontSize: 15, fontFamily: font.bold, color: colors.brand },
 });

@@ -1,4 +1,4 @@
-// Typed client for the DocIntel FastAPI backend (/api/v1).
+// Typed client for the BimaVani (pdf-agent) FastAPI backend (/api/v1).
 // Dependencies (token, fetch, XMLHttpRequest) are injected so the client can
 // be unit-tested without a device or a server.
 
@@ -77,7 +77,14 @@ export interface ChatHistoryItem {
 
 // ── Claim Check ────────────────────────────────────────────────────────────
 
-export type DocumentRole = 'policy_wording' | 'decision_letter' | 'medical_record' | 'proposal_form' | 'bill' | 'other';
+export type DocumentRole =
+  | 'policy_wording'
+  | 'policy_schedule'
+  | 'decision_letter'
+  | 'medical_record'
+  | 'proposal_form'
+  | 'bill'
+  | 'other';
 export type Verdict = 'supported' | 'contradicted' | 'not_in_policy' | 'needs_info';
 
 export interface Evidence {
@@ -98,6 +105,8 @@ export interface Finding {
   evidence: Evidence[];
   computed?: Record<string, unknown> | null;
   decided_by: 'llm' | 'rule' | string;
+  /** Whether the clause the letter cites was found by its number (null when none was cited). */
+  clause_found?: boolean | null;
 }
 
 export interface ClaimCheckReport {
@@ -127,6 +136,128 @@ export interface Case {
   result?: ClaimCheckReport | null;
   error_message?: string | null;
   created_at?: string | null;
+}
+
+// ── Policy Card (GET/POST /policies) ─────────────────────────────────────────
+
+/** A verified quote on a page; every line of a Policy Card carries one. */
+export type PolicySource = Evidence;
+
+export interface OverviewField {
+  value: string;
+  source: PolicySource;
+}
+
+export interface PolicyOverview {
+  plan_name?: OverviewField | null;
+  insurer?: OverviewField | null;
+  policy_number?: OverviewField | null;
+  sum_insured?: OverviewField | null;
+  sum_insured_amount?: number | null;
+  start_date?: OverviewField | null;
+  end_date?: OverviewField | null;
+  first_inception_date?: OverviewField | null;
+  insured_members: string[];
+}
+
+export interface WaitingComputed {
+  rule: 'waiting_period';
+  counted_from: string;
+  covered_from: string;
+  progress: number;
+  complete: boolean;
+  basis?: 'first_inception' | 'policy_start';
+}
+
+export interface CardItem {
+  id: string;
+  section: 'limit' | 'waiting_period' | 'exclusion';
+  kind: string;
+  title: string;
+  detail?: string | null;
+  applies_to?: string | null;
+  /** Applies only if the policyholder chose it ("if opted"); decided from the quote. */
+  optional?: boolean;
+  percent?: number | null;
+  amount?: number | null;
+  months?: number | null;
+  days?: number | null;
+  computed?: (WaitingComputed | { rule: 'room_rent'; daily_cap: number } | Record<string, unknown>) | null;
+  source: PolicySource;
+}
+
+export interface PolicyCardResult {
+  overview: PolicyOverview;
+  limits: CardItem[];
+  waiting_periods: CardItem[];
+  exclusions: CardItem[];
+  notes: string[];
+  dropped_quotes: number;
+  as_of: string;
+  disclaimer: string;
+}
+
+export type PolicyStatus = 'draft' | 'building' | 'ready' | 'error';
+
+export interface PolicyCard {
+  id: string;
+  title: string;
+  status: PolicyStatus | string;
+  documents: CaseDocument[];
+  result?: PolicyCardResult | null;
+  error_message?: string | null;
+  created_at?: string | null;
+}
+
+// ── Grievance letter (/cases/{id}/letter, /cases/{id}/grievance) ─────────────
+
+export type LetterLanguage = 'en' | 'hi';
+export type LetterTone = 'polite' | 'firm';
+
+export interface LetterDetails {
+  name?: string;
+  policy_number?: string;
+  claim_number?: string;
+  insurer?: string;
+  patient?: string;
+  letter_date?: string;
+}
+
+export interface Letter {
+  subject: string;
+  body: string;
+  blanks: string[];
+  points: number;
+  language: LetterLanguage;
+  tone: LetterTone;
+  translated: boolean;
+}
+
+export interface TimelineStep {
+  key: 'sent' | 'insurer_reply' | 'ombudsman_open' | 'ombudsman_deadline' | string;
+  title: string;
+  detail?: string | null;
+  date: string;
+  state: 'done' | 'due' | 'upcoming' | 'overdue' | string;
+}
+
+export interface Grievance {
+  case_id: string;
+  language: LetterLanguage;
+  tone: LetterTone;
+  subject: string;
+  body: string;
+  sent_on?: string | null;
+  reply_on?: string | null;
+  timeline: TimelineStep[];
+}
+
+export interface GrievanceSummary {
+  case_id: string;
+  case_title: string;
+  sent_on?: string | null;
+  reply_on?: string | null;
+  timeline: TimelineStep[];
 }
 
 export class ApiError extends Error {
@@ -202,7 +333,7 @@ export function createApi(deps: ApiDeps) {
         headers: { Accept: 'application/json', ...(await authHeaders()), ...(init.headers as object) },
       });
     } catch {
-      throw new ApiError("Can't reach DocIntel. Check your connection and try again.", 0);
+      throw new ApiError("Can't reach BimaVani. Check your connection and try again.", 0);
     }
     const body = parseJson(await res.text());
     if (!res.ok) fail(res.status, body);
@@ -283,6 +414,29 @@ export function createApi(deps: ApiDeps) {
     deleteCase: (caseId: string) => request<null>('DELETE', `/cases/${id(caseId)}`),
     // Returns at once (202); poll getCase until status is done or error.
     analyseCase: (caseId: string) => request<Case>('POST', `/cases/${id(caseId)}/analyse?background=true`),
+    draftLetter: (caseId: string, language: LetterLanguage, tone: LetterTone, details: LetterDetails = {}) =>
+      request<Letter>('POST', `/cases/${id(caseId)}/letter`, json({ language, tone, details })),
+    /** The saved letter, or null when none has been saved yet. */
+    getGrievance: async (caseId: string): Promise<Grievance | null> => {
+      try {
+        return await request<Grievance>('GET', `/cases/${id(caseId)}/grievance`);
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404) return null;
+        throw e;
+      }
+    },
+    saveGrievance: (
+      caseId: string,
+      g: { language: LetterLanguage; tone: LetterTone; subject: string; body: string; sent_on?: string | null; reply_on?: string | null },
+    ) => request<Grievance>('PUT', `/cases/${id(caseId)}/grievance`, json(g)),
+    listGrievances: () => request<GrievanceSummary[]>('GET', '/grievances'),
+    listPolicies: () => request<PolicyCard[]>('GET', '/policies'),
+    getPolicy: (policyId: string) => request<PolicyCard>('GET', `/policies/${id(policyId)}`),
+    createPolicy: (documents: { document_id: string; role: DocumentRole }[], title?: string) =>
+      request<PolicyCard>('POST', '/policies', json(title ? { title, documents } : { documents })),
+    deletePolicy: (policyId: string) => request<null>('DELETE', `/policies/${id(policyId)}`),
+    // Returns at once (202); poll getPolicy until status is ready or error.
+    buildPolicy: (policyId: string) => request<PolicyCard>('POST', `/policies/${id(policyId)}/build?background=true`),
 
     // "Is this finding right?" Stored as product feedback so it can grow the gold set.
     rateFinding: (caseId: string, finding: Pick<Finding, 'assertion_id' | 'verdict'>, correct: boolean, note?: string) =>

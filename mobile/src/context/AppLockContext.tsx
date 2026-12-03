@@ -64,7 +64,7 @@ export function AppLockProvider({ children }: { children: ReactNode }) {
     authenticating.current = true;
     try {
       const result = await LocalAuthentication.authenticateAsync({
-        promptMessage: 'Unlock DocIntel',
+        promptMessage: 'Unlock BimaVani',
         cancelLabel: 'Cancel',
         disableDeviceFallback: false, // allow PIN/pattern when biometrics fail
       });

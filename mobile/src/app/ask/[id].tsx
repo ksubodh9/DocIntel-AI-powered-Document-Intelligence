@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { citationSource, Quote } from '../../components/Quote';
 import { boxesParam, type Citation } from '../../lib/api';
 import { api } from '../../lib/client';
-import { colors, radius } from '../../theme';
+import { colors, radius, font } from '../../theme';
 
 type Message = {
   id: string;
@@ -186,20 +186,20 @@ const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   list: { padding: 16, gap: 10 },
   intro: { padding: 8, gap: 6, marginBottom: 8 },
-  introTitle: { fontSize: 18, fontWeight: '700', color: colors.text },
-  introBody: { fontSize: 14, color: colors.muted, lineHeight: 20 },
+  introTitle: { fontSize: 18, fontFamily: font.bold, color: colors.heading },
+  introBody: { fontFamily: font.regular, fontSize: 14, color: colors.muted, lineHeight: 20 },
   bubble: { borderRadius: radius.md, padding: 12, gap: 8, maxWidth: '92%' },
-  user: { backgroundColor: colors.brand, alignSelf: 'flex-end' },
-  userText: { color: '#FFFFFF', fontSize: 14.5, lineHeight: 20 },
+  user: { backgroundColor: colors.brandDark, alignSelf: 'flex-end' },
+  userText: { color: colors.onDark, fontFamily: font.regular, fontSize: 14.5, lineHeight: 20 },
   assistant: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, alignSelf: 'flex-start' },
-  answer: { fontSize: 14.5, color: colors.text, lineHeight: 21 },
+  answer: { fontFamily: font.regular, fontSize: 14.5, color: colors.text, lineHeight: 21 },
   typing: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  muted: { fontSize: 13, color: colors.muted },
+  muted: { fontFamily: font.regular, fontSize: 13, color: colors.muted },
   suggestions: { gap: 8, marginTop: 4 },
   chip: { borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, borderRadius: radius.md, padding: 12 },
-  chipText: { fontSize: 14, color: colors.brandDark },
+  chipText: { fontFamily: font.regular, fontSize: 14, color: colors.brandDark },
   composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, paddingHorizontal: 12, paddingTop: 10, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface },
-  input: { flex: 1, minHeight: 44, maxHeight: 120, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border, paddingHorizontal: 12, paddingVertical: 10, fontSize: 15, color: colors.text, backgroundColor: colors.bg },
-  send: { height: 44, paddingHorizontal: 18, borderRadius: radius.pill, backgroundColor: colors.brand, alignItems: 'center', justifyContent: 'center' },
-  sendText: { color: '#FFFFFF', fontWeight: '700', fontSize: 15 },
+  input: { flex: 1, minHeight: 44, maxHeight: 120, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border, paddingHorizontal: 12, paddingVertical: 10, fontFamily: font.regular, fontSize: 15, color: colors.text, backgroundColor: colors.bg },
+  send: { height: 44, paddingHorizontal: 18, borderRadius: radius.pill, backgroundColor: colors.brandDark, alignItems: 'center', justifyContent: 'center' },
+  sendText: { color: colors.onDark, fontFamily: font.bold, fontSize: 15 },
 });

@@ -7,7 +7,8 @@ import type { Case, Evidence, Finding } from '../../lib/api';
 import { boxesParam } from '../../lib/api';
 import { citedByInsurer, roleLabel, sortFindings, VERDICTS } from '../../lib/claimCheck';
 import { api } from '../../lib/client';
-import { colors, radius } from '../../theme';
+import { EvidenceLabel } from '../../components/brand';
+import { colors, radius, font } from '../../theme';
 
 type Tab = 'point' | 'all';
 
@@ -55,7 +56,7 @@ export default function ClauseView() {
 function TabBtn({ on, label, onPress }: { on: boolean; label: string; onPress: () => void }) {
   return (
     <Pressable onPress={onPress} style={[styles.tab, on && styles.tabOn]} accessibilityRole="tab" accessibilityState={{ selected: on }}>
-      <Text style={[styles.tabText, on && { color: '#FFFFFF' }]}>{label}</Text>
+      <Text style={[styles.tabText, on && { color: colors.onDark }]}>{label}</Text>
     </Pressable>
   );
 }
@@ -74,6 +75,7 @@ function ClauseCard({ f, e, showContext }: { f: Finding; e: Evidence; showContex
           </View>
         )}
       </View>
+      <EvidenceLabel kind="confirmed" />
       <Text style={styles.quote}>“{e.quote.trim()}”</Text>
       {showContext && (
         <Text style={[styles.context, tone === 'raise' && { color: colors.danger }]}>
@@ -111,21 +113,21 @@ const styles = StyleSheet.create({
   container: { padding: 20, gap: 12, paddingBottom: 40 },
   tabs: { flexDirection: 'row', gap: 8 },
   tab: { borderRadius: radius.pill, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, paddingHorizontal: 14, paddingVertical: 8 },
-  tabOn: { backgroundColor: colors.brand, borderColor: colors.brand },
-  tabText: { fontSize: 13, fontWeight: '600', color: colors.text },
-  pointTitle: { fontSize: 16, fontWeight: '700', color: colors.text },
+  tabOn: { backgroundColor: colors.brandDark, borderColor: colors.brandDark },
+  tabText: { fontSize: 13, fontFamily: font.semibold, color: colors.text },
+  pointTitle: { fontSize: 16, fontFamily: font.bold, color: colors.text },
   card: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: 14, gap: 10 },
   cardHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  cardTitle: { fontSize: 15, fontWeight: '700', color: colors.text, flexShrink: 1 },
+  cardTitle: { fontSize: 15, fontFamily: font.bold, color: colors.text, flexShrink: 1 },
   cited: { backgroundColor: colors.dangerSoft, borderRadius: radius.pill, paddingHorizontal: 8, paddingVertical: 3 },
-  citedText: { fontSize: 10.5, fontWeight: '800', color: colors.danger, letterSpacing: 0.4 },
-  quote: { fontSize: 14.5, color: colors.text, lineHeight: 21, backgroundColor: '#FFF6DB', borderRadius: radius.sm, padding: 10 },
-  context: { fontSize: 13, color: colors.muted },
+  citedText: { fontSize: 10.5, fontFamily: font.bold, color: colors.danger, letterSpacing: 0.4 },
+  quote: { fontFamily: font.regular, fontSize: 14.5, color: colors.text, lineHeight: 21, backgroundColor: colors.accentSoft, borderRadius: radius.sm, padding: 10 },
+  context: { fontFamily: font.regular, fontSize: 13, color: colors.muted },
   meta: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   verified: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  verifiedText: { fontSize: 12, fontWeight: '600', color: colors.brand },
+  verifiedText: { fontSize: 12, fontFamily: font.semibold, color: colors.brand },
   open: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', backgroundColor: colors.brandSoft, borderRadius: radius.pill, paddingHorizontal: 12, paddingVertical: 8 },
-  openText: { fontSize: 13, fontWeight: '700', color: colors.brandDark },
-  muted: { fontSize: 13, color: colors.muted, lineHeight: 19 },
-  error: { color: colors.danger, fontSize: 13, textAlign: 'center' },
+  openText: { fontSize: 13, fontFamily: font.bold, color: colors.brandDark },
+  muted: { fontFamily: font.regular, fontSize: 13, color: colors.muted, lineHeight: 19 },
+  error: { color: colors.danger, fontFamily: font.regular, fontSize: 13, textAlign: 'center' },
 });

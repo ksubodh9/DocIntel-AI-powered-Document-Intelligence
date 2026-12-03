@@ -6,7 +6,7 @@ import { Button, Card, StatusPill } from '../../components/ui';
 import type { DocumentDetail, StatusResponse } from '../../lib/api';
 import { api } from '../../lib/client';
 import { formatBytes } from '../../lib/files';
-import { colors } from '../../theme';
+import { colors, font } from '../../theme';
 
 export default function DocumentScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -39,7 +39,7 @@ export default function DocumentScreen() {
   }, [pending, load]);
 
   function confirmDelete() {
-    Alert.alert('Delete this document?', 'The file and everything read from it are removed from DocIntel.', [
+    Alert.alert('Delete this document?', 'The file and everything read from it are removed from BimaVani.', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',
@@ -113,10 +113,10 @@ const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
   container: { padding: 20, gap: 12 },
   row: { flexDirection: 'row', gap: 8, alignItems: 'flex-start' },
-  name: { flex: 1, fontSize: 16, fontWeight: '600', color: colors.text },
-  meta: { fontSize: 13, color: colors.muted },
-  note: { fontSize: 13, color: colors.blue },
-  label: { fontSize: 12, fontWeight: '600', color: colors.muted, textTransform: 'uppercase', letterSpacing: 0.5 },
-  value: { fontSize: 14, color: colors.text, lineHeight: 20 },
-  error: { color: colors.danger, fontSize: 13 },
+  name: { flex: 1, fontSize: 16, fontFamily: font.semibold, color: colors.text },
+  meta: { fontFamily: font.regular, fontSize: 13, color: colors.muted },
+  note: { fontFamily: font.regular, fontSize: 13, color: colors.blue },
+  label: { fontSize: 12, fontFamily: font.semibold, color: colors.muted, textTransform: 'uppercase', letterSpacing: 0.5 },
+  value: { fontFamily: font.regular, fontSize: 14, color: colors.text, lineHeight: 20 },
+  error: { color: colors.danger, fontFamily: font.regular, fontSize: 13 },
 });

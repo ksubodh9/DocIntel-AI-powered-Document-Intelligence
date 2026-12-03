@@ -7,7 +7,7 @@ import { Button, EmptyState } from '../../components/ui';
 import type { Case } from '../../lib/api';
 import { caseStatusLabel, raiseCount } from '../../lib/claimCheck';
 import { api } from '../../lib/client';
-import { colors, radius } from '../../theme';
+import { colors, radius, font } from '../../theme';
 
 export default function Cases() {
   const [cases, setCases] = useState<Case[] | null>(null);
@@ -108,7 +108,7 @@ const styles = StyleSheet.create({
   list: { padding: 20, paddingTop: 8 },
   row: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 12 },
   icon: { width: 40, height: 40, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },
-  title: { fontSize: 14, fontWeight: '600', color: colors.text },
-  sub: { fontSize: 12.5 },
-  error: { color: colors.danger, fontSize: 13, marginBottom: 10 },
+  title: { fontSize: 14, fontFamily: font.semibold, color: colors.text },
+  sub: { fontFamily: font.regular, fontSize: 12.5 },
+  error: { color: colors.danger, fontFamily: font.regular, fontSize: 13, marginBottom: 10 },
 });

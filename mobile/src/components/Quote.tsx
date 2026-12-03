@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { colors, radius } from '../theme';
+import { colors, radius, font } from '../theme';
 
 /**
  * A verbatim excerpt from a document with where it came from. Long quotes
@@ -36,12 +36,12 @@ export function Quote({ text, source, verified = false, onOpen }: { text: string
 }
 
 const styles = StyleSheet.create({
-  wrap: { borderLeftWidth: 3, borderLeftColor: colors.brand, backgroundColor: '#F3F7F5', borderRadius: radius.sm, padding: 10, gap: 4 },
+  wrap: { borderLeftWidth: 3, borderLeftColor: colors.brand, backgroundColor: colors.brandSoft, borderRadius: radius.sm, padding: 10, gap: 4 },
   head: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
-  source: { fontSize: 12, fontWeight: '600', color: colors.brandDark, flexShrink: 1 },
-  verified: { fontSize: 11, fontWeight: '600', color: colors.brand },
-  text: { fontSize: 13.5, color: colors.text, lineHeight: 19 },
-  more: { fontSize: 12, fontWeight: '600', color: colors.brand },
+  source: { fontSize: 12, fontFamily: font.semibold, color: colors.brandDark, flexShrink: 1 },
+  verified: { fontSize: 11, fontFamily: font.semibold, color: colors.brand },
+  text: { fontFamily: font.regular, fontSize: 13.5, color: colors.text, lineHeight: 19 },
+  more: { fontSize: 12, fontFamily: font.semibold, color: colors.brand },
 });
 
 export function citationSource(c: { page: number; section?: string | null; document_name?: string | null }): string {

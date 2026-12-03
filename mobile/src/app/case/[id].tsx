@@ -4,11 +4,12 @@ import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { Quote } from '../../components/Quote';
+import { EvidenceLabel } from '../../components/brand';
 import { Button, Card, StatusPill } from '../../components/ui';
 import type { Case, Finding } from '../../lib/api';
 import { caseStatusLabel, formatComputed, formatRupees, raiseCount, roleLabel, sortFindings, strongestPoint, summaryLines, VERDICTS } from '../../lib/claimCheck';
 import { api } from '../../lib/client';
-import { colors, radius } from '../../theme';
+import { colors, radius, font } from '../../theme';
 
 const POLL_MS = 4000;
 
@@ -52,7 +53,7 @@ export default function CaseScreen() {
   }
 
   function confirmDelete() {
-    Alert.alert('Delete this check?', 'Your documents stay in DocIntel.', [
+    Alert.alert('Delete this check?', 'Your documents stay in BimaVani.', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',
@@ -184,6 +185,7 @@ function Report({ caseId, report }: { caseId: string; report: NonNullable<Case['
             </View>
             <View style={[styles.side, styles.sidePolicy]}>
               <Text style={[styles.sideLabel, { color: colors.brandDark }]}>YOUR DOCUMENTS SAY</Text>
+              {best.evidence[0] && <EvidenceLabel kind="confirmed" />}
               <Text style={styles.sideQuote} numberOfLines={4}>
                 {best.evidence[0] ? `“${best.evidence[0].quote}”` : best.explanation}
               </Text>
@@ -194,7 +196,9 @@ function Report({ caseId, report }: { caseId: string; report: NonNullable<Case['
                 </Text>
               )}
             </View>
+            <EvidenceLabel kind="interpretation" />
             <Text style={styles.body}>{best.explanation}</Text>
+            {raise > 0 && <SuggestedAction />}
             <View style={styles.seeRow}>
               <Text style={styles.link}>See clauses and pages</Text>
               <Ionicons name="chevron-forward" size={16} color={colors.brand} />
@@ -209,10 +213,16 @@ function Report({ caseId, report }: { caseId: string; report: NonNullable<Case['
         <FindingCard key={f.assertion_id} caseId={caseId} f={f} />
       ))}
 
-      <Pressable onPress={() => Alert.alert('Grievance letter', 'Drafting the letter and tracking the reply deadlines is coming in the next update.')} style={styles.grievance} accessibilityRole="button">
-        <Text style={styles.grievanceText}>Raise a grievance</Text>
-        <Text style={styles.soonTag}>SOON</Text>
-      </Pressable>
+      {raiseCount(report.findings) > 0 && (
+        <Pressable
+          onPress={() => router.push({ pathname: '/grievance/[caseId]', params: { caseId } })}
+          style={({ pressed }) => [styles.grievance, pressed && { opacity: 0.9 }]}
+          accessibilityRole="button"
+        >
+          <Ionicons name="mail-outline" size={18} color={colors.onDark} />
+          <Text style={styles.grievanceText}>Raise a grievance</Text>
+        </Pressable>
+      )}
       <Text style={styles.disclaimer}>{report.disclaimer}</Text>
     </View>
   );
@@ -240,6 +250,7 @@ function FindingCard({ caseId, f }: { caseId: string; f: Finding }) {
         <Text style={[styles.badgeText, { color: tone.fg }]}>{v.label}</Text>
       </View>
       <Text style={styles.findingTitle}>{f.title}</Text>
+      <EvidenceLabel kind="interpretation" />
       <Text style={styles.body}>{f.explanation}</Text>
       {f.letter_quote && <Quote text={f.letter_quote} source="The insurer's letter" verified />}
       {computed.length > 0 && (
@@ -260,8 +271,18 @@ function FindingCard({ caseId, f }: { caseId: string; f: Finding }) {
           <Ionicons name="chevron-forward" size={16} color={colors.brand} />
         </Pressable>
       )}
+      {v.tone === 'raise' && <SuggestedAction />}
       <Rate caseId={caseId} f={f} />
     </Card>
+  );
+}
+
+function SuggestedAction() {
+  return (
+    <View style={styles.action}>
+      <EvidenceLabel kind="action" />
+      <Text style={styles.body}>Raise this point with your insurer and quote the clause shown. The insurer makes the final decision.</Text>
+    </View>
   );
 }
 
@@ -296,49 +317,50 @@ function Rate({ caseId, f }: { caseId: string; f: Finding }) {
 }
 
 const styles = StyleSheet.create({
-  facts: { fontSize: 13.5, color: colors.muted, marginBottom: -4 },
+  facts: { fontFamily: font.regular, fontSize: 13.5, color: colors.muted, marginBottom: -4 },
   banner: { flexDirection: 'row', gap: 12, alignItems: 'flex-start', backgroundColor: colors.dangerSoft, borderRadius: radius.lg, padding: 16 },
-  bannerTitle: { fontSize: 17, fontWeight: '700', color: colors.danger },
-  bannerBody: { fontSize: 14, color: colors.text, lineHeight: 20 },
+  bannerTitle: { fontSize: 17, fontFamily: font.bold, color: colors.danger },
+  bannerBody: { fontFamily: font.regular, fontSize: 14, color: colors.text, lineHeight: 20 },
   line: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   lineDot: { width: 8, height: 8, borderRadius: 4 },
   versus: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: 14, gap: 10 },
-  versusTitle: { fontSize: 15.5, fontWeight: '700', color: colors.text },
+  versusTitle: { fontSize: 15.5, fontFamily: font.bold, color: colors.text },
   side: { backgroundColor: colors.dangerSoft, borderRadius: radius.sm, padding: 10, gap: 4 },
   sidePolicy: { backgroundColor: colors.brandSoft },
-  sideLabel: { fontSize: 11, fontWeight: '800', letterSpacing: 0.5, color: colors.danger },
-  sideQuote: { fontSize: 14, color: colors.text, lineHeight: 20 },
-  sideSource: { fontSize: 12, color: colors.muted },
+  sideLabel: { fontSize: 11, fontFamily: font.bold, letterSpacing: 0.5, color: colors.danger },
+  sideQuote: { fontFamily: font.regular, fontSize: 14, color: colors.text, lineHeight: 20 },
+  sideSource: { fontFamily: font.regular, fontSize: 12, color: colors.muted },
   seeRow: { flexDirection: 'row', alignItems: 'center', gap: 2 },
-  link: { fontSize: 13.5, fontWeight: '700', color: colors.brand },
-  grievance: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8, height: 50, borderRadius: radius.pill, backgroundColor: colors.brand, opacity: 0.6 },
-  grievanceText: { color: '#FFFFFF', fontSize: 15.5, fontWeight: '700' },
-  soonTag: { color: '#FFFFFF', fontSize: 10.5, fontWeight: '800', borderWidth: 1, borderColor: '#FFFFFF', borderRadius: 6, paddingHorizontal: 5, paddingVertical: 1 },
+  link: { fontSize: 13.5, fontFamily: font.bold, color: colors.brand },
+  grievance: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8, height: 50, borderRadius: radius.sm, backgroundColor: colors.brandDark },
+  grievanceText: { color: colors.onDark, fontSize: 15.5, fontFamily: font.semibold },
+  soonTag: { color: colors.mint, fontSize: 10.5, fontFamily: font.bold, borderWidth: 1, borderColor: colors.mint, borderRadius: 6, paddingHorizontal: 5, paddingVertical: 1 },
+  action: { backgroundColor: colors.accentSoft, borderRadius: radius.sm, padding: 10, gap: 6 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
   container: { padding: 20, gap: 12, paddingBottom: 40 },
   state: { alignItems: 'center', gap: 10, padding: 20 },
-  stateTitle: { fontSize: 16, fontWeight: '600', color: colors.text, textAlign: 'center' },
-  headline: { backgroundColor: colors.brand, borderRadius: radius.lg, padding: 16, gap: 6 },
-  headlineText: { fontSize: 19, fontWeight: '700', color: '#FFFFFF' },
-  headlineSub: { fontSize: 13, color: colors.brandOnDark },
-  h2: { fontSize: 16, fontWeight: '600', color: colors.text, marginTop: 8 },
-  h3: { fontSize: 15, fontWeight: '700', color: colors.text },
+  stateTitle: { fontSize: 16, fontFamily: font.semibold, color: colors.text, textAlign: 'center' },
+  headline: { backgroundColor: colors.brandDark, borderRadius: radius.lg, padding: 16, gap: 6 },
+  headlineText: { fontSize: 19, fontFamily: font.bold, color: colors.onDark },
+  headlineSub: { fontFamily: font.regular, fontSize: 13, color: colors.brandOnDark },
+  h2: { fontSize: 16, fontFamily: font.semibold, color: colors.text, marginTop: 8 },
+  h3: { fontSize: 15, fontFamily: font.bold, color: colors.text },
   point: { flexDirection: 'row', gap: 10 },
-  pointNum: { width: 22, height: 22, borderRadius: 11, backgroundColor: colors.dangerSoft, color: colors.danger, textAlign: 'center', fontWeight: '700', fontSize: 12, lineHeight: 22 },
-  pointText: { flex: 1, fontSize: 14, color: colors.text, lineHeight: 20 },
+  pointNum: { width: 22, height: 22, borderRadius: 11, backgroundColor: colors.dangerSoft, color: colors.danger, textAlign: 'center', fontFamily: font.bold, fontSize: 12, lineHeight: 22 },
+  pointText: { flex: 1, fontFamily: font.regular, fontSize: 14, color: colors.text, lineHeight: 20 },
   badge: { alignSelf: 'flex-start', borderRadius: radius.pill, paddingHorizontal: 10, paddingVertical: 4 },
-  badgeText: { fontSize: 12, fontWeight: '700' },
-  findingTitle: { fontSize: 15.5, fontWeight: '700', color: colors.text },
-  body: { fontSize: 14, color: colors.text, lineHeight: 20 },
+  badgeText: { fontSize: 12, fontFamily: font.bold },
+  findingTitle: { fontSize: 15.5, fontFamily: font.bold, color: colors.text },
+  body: { fontFamily: font.regular, fontSize: 14, color: colors.text, lineHeight: 20 },
   computed: { backgroundColor: colors.blueSoft, borderRadius: radius.sm, padding: 10, gap: 3 },
-  computedHead: { fontSize: 12, fontWeight: '700', color: colors.blue },
-  computedLine: { fontSize: 13, color: colors.text, lineHeight: 18 },
+  computedHead: { fontSize: 12, fontFamily: font.bold, color: colors.blue },
+  computedLine: { fontFamily: font.regular, fontSize: 13, color: colors.text, lineHeight: 18 },
   rateRow: { flexDirection: 'row', alignItems: 'center', gap: 8, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 10 },
   rateBtn: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.pill, paddingHorizontal: 14, paddingVertical: 6 },
-  rateText: { fontSize: 13, fontWeight: '600', color: colors.text },
+  rateText: { fontSize: 13, fontFamily: font.semibold, color: colors.text },
   docRow: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: 12 },
-  docName: { fontSize: 14, fontWeight: '600', color: colors.text },
-  muted: { fontSize: 13, color: colors.muted },
-  error: { color: colors.danger, fontSize: 13, textAlign: 'center' },
-  disclaimer: { fontSize: 12.5, color: colors.muted, textAlign: 'center', lineHeight: 18, marginTop: 4 },
+  docName: { fontSize: 14, fontFamily: font.semibold, color: colors.text },
+  muted: { fontFamily: font.regular, fontSize: 13, color: colors.muted },
+  error: { color: colors.danger, fontFamily: font.regular, fontSize: 13, textAlign: 'center' },
+  disclaimer: { fontFamily: font.regular, fontSize: 12.5, color: colors.muted, textAlign: 'center', lineHeight: 18, marginTop: 4 },
 });

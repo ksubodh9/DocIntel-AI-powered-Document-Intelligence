@@ -4,7 +4,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { DocumentDetail } from '../lib/api';
 import { extensionOf, formatBytes } from '../lib/files';
-import { colors, radius } from '../theme';
+import { colors, radius, font } from '../theme';
 import { StatusPill } from './ui';
 
 function iconFor(name: string): keyof typeof Ionicons.glyphMap {
@@ -65,6 +65,6 @@ const styles = StyleSheet.create({
   },
   icon: { width: 40, height: 40, borderRadius: radius.sm, backgroundColor: colors.blueSoft, alignItems: 'center', justifyContent: 'center' },
   text: { flex: 1, gap: 2 },
-  name: { fontSize: 14, fontWeight: '600', color: colors.text },
-  meta: { fontSize: 12.5, color: colors.muted },
+  name: { fontSize: 14, fontFamily: font.semibold, color: colors.text },
+  meta: { fontFamily: font.regular, fontSize: 12.5, color: colors.muted },
 });

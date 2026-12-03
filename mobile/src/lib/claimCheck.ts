@@ -6,6 +6,7 @@ import type { DocumentRole, Finding, Verdict } from './api';
 export const ROLES: { role: DocumentRole; label: string; hint: string }[] = [
   { role: 'decision_letter', label: 'Rejection letter', hint: "The insurer's rejection or short-settlement letter" },
   { role: 'policy_wording', label: 'Policy wording', hint: 'The full terms and conditions, not just the schedule' },
+  { role: 'policy_schedule', label: 'Policy schedule', hint: 'The page with your sum insured, dates and insured members' },
   { role: 'medical_record', label: 'Medical record', hint: 'Discharge summary, doctor notes, test reports' },
   { role: 'proposal_form', label: 'Proposal form', hint: 'What was declared when the policy was bought' },
   { role: 'bill', label: 'Hospital bill', hint: 'Final bill or itemised breakdown' },
