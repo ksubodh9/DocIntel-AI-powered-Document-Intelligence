@@ -20,8 +20,8 @@
       "environment": "preview",
       "env": {
         "EXPO_PUBLIC_API_BASE": "https://subodh24fd-document-intelligence-system.hf.space/api/v1",
-        "EXPO_PUBLIC_SUPABASE_URL": "https://luqtbqfjdatnjebombpo.supabase.co",
-        "EXPO_PUBLIC_SUPABASE_ANON_KEY": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imx1cXRicWZqZGF0bmplYm9tYnBvIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc4MDgxNzMyNSwiZXhwIjoyMDk2MzkzMzI1fQ.g9QVkcpvkUS0dPIpHUg9zTkLn3d3AyqOF1X3u3qFKvE",
+        "EXPO_PUBLIC_SUPABASE_URL": "",
+        "EXPO_PUBLIC_SUPABASE_ANON_KEY": "",
         "EXPO_PUBLIC_MAX_UPLOAD_MB": "50"
       }
     },
